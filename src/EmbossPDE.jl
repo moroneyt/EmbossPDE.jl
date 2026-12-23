@@ -5,10 +5,9 @@ import GenericLinearAlgebra
 import IntervalSets
 import LinearAlgebra
 import Polynomials
-import Requires
 
 using DoubleFloats: Double64
-using IntervalSets: endpoints, width, (..)
+using IntervalSets: endpoints, (..)
 using LinearAlgebra: dot, svd!, qr!, diag, norm
 using Polynomials: Polynomial, ChebyshevT
 
@@ -429,8 +428,8 @@ function isemptyrow(row, b)
     iszero(b) && all(iszero, row)
 end
 
-function isemptyrow(row, b, tol)
-    abs(b) ≤ tol && maximum(abs, row) ≤ tol
+function isemptyrow(row, b, rowtol, btol)
+    abs(b) ≤ btol && maximum(abs, row) ≤ rowtol
 end
 
 # a bit hacky
@@ -489,16 +488,15 @@ function assemble(raweqns...; remove_empty_rows=true, pde_scaling=1)
     # ...we might want to omit rows from [A b] that are entirely zeros
     keeprow = ones(Bool, N, neq)
     # keeprow = trues(N, neq)   # BitMatrix, not thread-safe
-    Ascale = maximum(M->maximum(abs, M), first.(eqns))
-    bscale = maximum(abs, B)
-    problemscale = max(Ascale, bscale)
-    @debug problemscale
     if remove_empty_rows
-        cutoff = eps(MatrixFloatType) * problemscale  # is this a good cutoff?
         for j = 1:neq
             Aj = first(eqns[j])
+            # Each equation is judged against its own scale, and its matrix and right hand side
+            # separately, so that a large PDE operator or forcing term can't swamp genuine rows.
+            Acutoff = eps(MatrixFloatType) * maximum(abs, Aj)
+            bcutoff = eps(MatrixFloatType) * maximum(abs, @view B[:,j])
             Threads.@threads for i = 1:N
-                @views if isemptyrow(Aj[i,:], B[i,j], cutoff)
+                @views if isemptyrow(Aj[i,:], B[i,j], Acutoff, bcutoff)
                     keeprow[i,j] = false
                 end
             end
@@ -518,6 +516,7 @@ function assemble(raweqns...; remove_empty_rows=true, pde_scaling=1)
         if is_pde_equation[j]
             A[blockidxs[j]+1:blockidxs[j+1], :] .*= pde_scaling
             b[blockidxs[j]+1:blockidxs[j+1]] .*= pde_scaling
+            B[:,j] .*= pde_scaling  # keep the full right hand side consistent with A and b
         end
     end
 
@@ -588,6 +587,7 @@ function solve(raweqns...; domain, method=:qr, cutoff=eps, remove_empty_rows=tru
 
     if scale_columns
         colnorms = norm.(eachcol(A))
+        colnorms[iszero.(colnorms)] .= 1  # e.g. the constant mode in a pure Neumann problem
         A ./= colnorms'
     end
 
@@ -602,7 +602,7 @@ function solve(raweqns...; domain, method=:qr, cutoff=eps, remove_empty_rows=tru
 
     if refine # iterative refinement in extended precision
         # we overwrote A to save memory, but we can still get the residual from the original inputs
-        bfit_extended_precision = reduce(vcat, (M*extended_precision.(c) for M in first.(eqns)))
+        bfit_extended_precision = reduce(vcat, (is_pde_equation[i] ? pde_scaling*(M*extended_precision.(c)) : M*extended_precision.(c) for (i,M) in pairs(first.(eqns))))
         r = extended_precision.(b) - bfit_extended_precision[idx]
         δc = linsolve(F, r; method, rtol) # n.b. rtol is _not_ the extended precision rtol
         if scale_columns
@@ -724,108 +724,6 @@ function (u::PDESolution{FloatType})(x,y; mask=true) where FloatType
         nanwrapeval((x,y)->raweval(u, x, y), x, y, domain(u), boundingbox(u))
     else
         raweval(u, x, y)
-    end
-end
-
-function __init__()
-    Requires.@require Makie = "ee78f7c6-11fb-53f2-987a-cfe4a2b5a57a" begin
-
-        function Makie.plot(
-            composed_u::ComposedFunction{T,PDESolution{U,V,W}};
-            divisions=256, levels=20, size=(1200, 600),
-            aspect=width(first(boundingbox(composed_u.inner))) / width(last(boundingbox(composed_u.inner))),
-            axis=(;), diagnostics=true, mask=true,
-            draw_boundary=false) where {T,U,V,W}
-
-            Makie.plot(composed_u.inner; divisions, levels, size, aspect, axis, diagnostics, mask, draw_boundary, op_ = composed_u.outer)
-        end
-
-        function Makie.plot(
-            u::PDESolution; divisions=256, levels=20, size=(1200, 600),
-            aspect=width(first(boundingbox(u))) / width(last(boundingbox(u))),
-            axis=(;), diagnostics=true, mask=true,
-            draw_boundary=false, op_ = identity
-        )
-            if length(divisions) == 1
-                # Choose number of divisions in x and y to match the aspect ratio,
-                # bounded by the passed divisions value
-                if aspect > 1
-                    gsx, gsy = divisions, round(Int, divisions / aspect)
-                else
-                    gsx, gsy = round(Int, divisions * aspect), divisions
-                end
-            else
-                gsx, gsy = divisions
-            end
-
-            FloatType = eltype(u.c)
-            bb = boundingbox(u)
-            xgrid = range(first(bb).left, first(bb).right, length=gsx)
-            ygrid = range(last(bb).left, last(bb).right, length=gsy)
-            Z = zeros(gsx, gsy)
-            Threads.@threads for i = 1:gsx
-                for j = 1:gsy
-                    # op(u) can just accept (x,y) if no mask
-                    Z[i, j] = mask ? op_(u)(xgrid[i], ygrid[j]) : op_(u)(xgrid[i], ygrid[j]; mask)
-                end
-            end
-            fig = Makie.Figure(; size)
-            ax, hm = Makie.heatmap(fig[1:3, 1:3], xgrid, ygrid, Z; axis)
-            ax.aspect = aspect
-            Makie.contour!(fig[1:3, 1:3], xgrid, ygrid, Z; color=:white, levels)
-            if draw_boundary
-                draw_boundaries_(u.dom, u.boundingbox, max(gsx,gsy))
-            end
-            Makie.Colorbar(fig[1:3, 4], hm)
-            if diagnostics
-                ax.title = "max |rₖ| / max |bₖ| = " * string(Float32(u.cache.maxresidual))
-                N = length(u.c)
-                n = round(Int, sqrt(1 / 4 + 2 * N) - 3 / 2)
-                ax3, hm3 = Makie.scatter(fig[1, 5], abs.(u.c) .+ eps(FloatType), markersize=6, axis=(xlabel="𝑘", ylabel="|𝐶ₖ|", yscale=log10))
-                ax3.title = "n = " * string(n) * ";  " * string(N) * " terms"
-                ax2, hm2 = Makie.scatter(fig[2, 5], u.cache.svals .+ eps(FloatType), markersize=6, axis=(xlabel="𝑘", ylabel="𝑆ₖ", yscale=log10))
-                if u.cache.cutoff != 0
-                    Makie.lines!(fig[2, 5], [0, N], u.cache.cutoff * [1, 1]; color=:red)
-                end
-                ax2.title = "cond(A) ≈ " * string(Float32(u.cache.svals[1] / u.cache.svals[end]))
-                num_equations = length(u.cache.residual) ÷ N
-                resxgrid = range(1, num_equations+1, length=length(u.cache.residual))
-                ax4, hm4 = Makie.stem(fig[3, 5], resxgrid, abs.(u.cache.residual); markersize=0, axis=(xticks=1:num_equations, xlabel="Equation number", ylabel="|rₖ|"))
-                ymax = maximum(abs, u.cache.residual)
-                ax4.title = "max |rₖ| = " * string(Float32(ymax))
-            end
-            fig
-        end
-
-        function draw_boundaries_(dom, boundingbox, divisions) # quick and hacky
-            for b = dom
-                if b.x isa Tuple
-                    interval = b.x[2]
-                    var = b.x[1][1]
-                    fun = b.x[1][2]
-                else
-                    var = b.x[1]
-                    fun = b.x[2]
-                    if var == Polynomial(:x₁)
-                        interval = boundingbox[2]
-                    else
-                        interval = boundingbox[1]
-                    end
-                end
-                if fun isa Number
-                    bfun = t -> fun
-                else
-                    bfun = t -> fun(t)
-                end
-                t = range(interval, divisions)
-                if var == Polynomial(:x₁)
-                    Makie.lines!(bfun.(t), t, color=:red, linewidth=3)
-                else
-                    Makie.lines!(t, bfun.(t), color=:red, linewidth=3)
-                end
-            end
-        end
-
     end
 end
 
