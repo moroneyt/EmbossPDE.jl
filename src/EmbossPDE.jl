@@ -571,7 +571,13 @@ extended_precision(x::Float32) = Float64(x)
 extended_precision(x::Float64) = Double64(x)
 extended_precision(x::Double64) = BigFloat(x)
 
-function solve(raweqns...; domain, method=:qr, cutoff=eps, remove_empty_rows=true, refine=false, scale_columns=true, pde_scaling=1, show_info=true)
+# Relative cutoff below which singular values are discarded. Some combinations of the basis functions
+# are nearly zero on the domain but not on the rest of the bounding box. The equations barely see them,
+# so their coefficients are mostly amplified rounding error. The cutoff must sit safely above the
+# rounding level, but low enough not to discard anything that a smooth solution needs.
+default_cutoff(FloatType) = eps(FloatType)^(3/4)
+
+function solve(raweqns...; domain, method=:qr, cutoff=nothing, remove_empty_rows=true, refine=false, scale_columns=true, pde_scaling=1, show_info=true)
 
     if method ∉ (:qr, :svd)
         error("Invalid method.  Must be :qr or :svd")
@@ -582,7 +588,7 @@ function solve(raweqns...; domain, method=:qr, cutoff=eps, remove_empty_rows=tru
     eqns = first.(stripeqns.(raweqns))
 
     FloatType = eltype(A)
-    rtol = cutoff == eps ? eps(FloatType)/2 : cutoff  # unit roundoff is eps/2
+    rtol = isnothing(cutoff) ? default_cutoff(FloatType) : cutoff
 
     if scale_columns
         colnorms = norm.(eachcol(A))

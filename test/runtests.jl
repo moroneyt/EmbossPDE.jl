@@ -125,6 +125,23 @@ end
         @test relerr(u(0, 0), -0.0599323802) < 1e-2
     end
 
+    @testset "Default cutoff" begin
+        for T in (Float32, Float64, EmbossPDE.Double64)
+            @test eps(T) < EmbossPDE.default_cutoff(T) < sqrt(eps(T))
+        end
+
+        # Nearly singular: without a sensible cutoff the coefficients blow up (to about 10^6)
+        ∂x, ∂y, B = operators(60)
+        hypot = y => x
+        laplace(; kwargs...) = solve(∂x^2 + ∂y^2 => 0, B(bottom) => x^2, B(right) => -y, B(hypot)*(∂x-∂y) => 0;
+            domain=(≥(bottom), ≤(right), ≤(hypot)), show_info=false, kwargs...)
+        u = laplace()
+        @test maximum(abs, u.c) < 1e4
+        @test relerr(u(0.5, -0.25), 0.14436602901) < 2e-7
+        # An explicit cutoff is still respected
+        @test maximum(abs, laplace(cutoff=eps()/2).c) > 1e5
+    end
+
     @testset "pde_scaling" begin
         for pde_scaling in (0.1, 10), refine in (false, true)
             u = manufactured(; pde_scaling, refine)
