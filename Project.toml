@@ -11,14 +11,17 @@ LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 Polynomials = "f27b6e38-b328-58d1-80ce-0feddd5e7a45"
 
 [weakdeps]
+ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
 Makie = "ee78f7c6-11fb-53f2-987a-cfe4a2b5a57a"
 
 [extensions]
+EmbossPDEForwardDiffExt = "ForwardDiff"
 EmbossPDEMakieExt = "Makie"
 
 [compat]
 CairoMakie = "0.15"
 DoubleFloats = "1"
+ForwardDiff = "1"
 GenericLinearAlgebra = "0.3"
 IntervalSets = "0.7"
 LinearAlgebra = "1"
@@ -29,7 +32,8 @@ julia = "1.10"
 
 [extras]
 CairoMakie = "13f3f980-e62b-5c42-98c6-ff1f3baf88f0"
+ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [targets]
-test = ["CairoMakie", "Test"]
+test = ["CairoMakie", "ForwardDiff", "Test"]

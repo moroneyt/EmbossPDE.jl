@@ -1,6 +1,7 @@
 using EmbossPDE
 using Test
 import CairoMakie
+import ForwardDiff
 
 const x, y = variables()
 
@@ -40,6 +41,44 @@ end
         u = manufactured(n=12)
         @test isnan(u(2, 0))
         @test isfinite(u(1, 1))
+    end
+
+    @testset "Evaluation" begin
+        # Compare with the definition of the Chebyshev polynomials
+        direct(c, n, x, y) = sum(c .* [cos(i*acos(x)) * cos(j*acos(y)) for i=0:n for j=0:n if i+j ≤ n])
+        for n in (0, 1, 2, 7, 30)
+            c = [(-1)^k / k for k = 1:(n+1)*(n+2)÷2]
+            for (a, b) in ((0.3, -0.7), (-1.0, 1.0), (1.0, 0.0), (0.999, -0.999))
+                @test EmbossPDE.evalcheb2(c, n, a, b) ≈ direct(c, n, a, b) atol=1e-11
+            end
+        end
+
+        # Derivatives, including on the edges and corners of the bounding box
+        u = manufactured()
+        for (a, b) in ((0.3, 0.4), (1.0, 0.0), (0.2, -1.0), (-1.0, 1.0))
+            @test ForwardDiff.gradient(z -> u(z...), [a, b]) ≈ [uexact(a, b), 2exp(a)*cos(2b)] atol=1e-9
+        end
+        @test all(isnan, ForwardDiff.gradient(z -> u(z...), [2.0, 0.0]))  # outside the domain
+        H = ForwardDiff.hessian(z -> u(z...), [1.0, 0.0])
+        @test H ≈ [0 2exp(1); 2exp(1) 0] atol=1e-7
+        @test manufactured(EmbossPDE.Double64; n=8)(0.1, 0.2) isa EmbossPDE.Double64
+    end
+
+    @testset "Differentiating through solve" begin
+        ∂x, ∂y, B = operators(16)
+        # ∇²u + k*u = f, with u = g on the bottom and zero on the other sides
+        function sample(p; refine)
+            k, f, g = p  # may be dual numbers
+            u = solve(∂x^2 + ∂y^2 + k*one(∂x) => f, B(bottom) => g, B(top) => 0, B(left) => 0, B(right) => 0;
+                domain=square, show_info=false, refine)
+            u(0.1, 0.2)
+        end
+        p = [1.0, 2.0, 3.0]
+        h = 1e-4
+        for refine in (false, true)
+            differences = [(sample(p + h*e; refine) - sample(p - h*e; refine)) / 2h for e in ([1,0,0], [0,1,0], [0,0,1])]
+            @test ForwardDiff.gradient(p -> sample(p; refine), p) ≈ differences rtol=1e-7
+        end
     end
 
     # Benchmark values are from the corresponding files in examples/

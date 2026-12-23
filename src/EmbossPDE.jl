@@ -8,7 +8,7 @@ import Polynomials
 
 using DoubleFloats: Double64
 using IntervalSets: endpoints, (..)
-using LinearAlgebra: dot, svd!, qr!, diag, norm
+using LinearAlgebra: svd!, qr!, diag, norm
 using Polynomials: Polynomial, ChebyshevT
 
 import Base: +, -, *
@@ -570,7 +570,6 @@ end
 extended_precision(x::Float32) = Float64(x)
 extended_precision(x::Float64) = Double64(x)
 extended_precision(x::Double64) = BigFloat(x)
-extended_precision(x) = one(extended_precision(x.value)) * x  # for ForwardDiff
 
 function solve(raweqns...; domain, method=:qr, cutoff=eps, remove_empty_rows=true, refine=false, scale_columns=true, pde_scaling=1, show_info=true)
 
@@ -656,8 +655,28 @@ function raweval(u, x, y)
     ay, by = endpoints(last(u.boundingbox))
     y_to_minus_one_one = y -> (by + ay - 2*y)/(-by + ay)
 
-    n = u.n
-    dot(u.c, (cos(i*acos(x_to_minus_one_one(x)))*cos(j*acos(y_to_minus_one_one(y))) for i=0:n for j=0:n if i+j ≤ n))
+    evalcheb2(u.c, u.n, x_to_minus_one_one(x), y_to_minus_one_one(y))
+end
+
+# Evaluate ∑ c[k] Tᵢ(x) Tⱼ(y) over i+j ≤ n by nested Clenshaw recurrences (in y, then in x).
+# Unlike cos(i*acos(x)), this is differentiable at x = ±1.
+# Coefficients are ordered with j varying fastest, and are consumed here from last to first.
+function evalcheb2(c, n, x, y)
+    @assert length(c) == (n+1)*(n+2)÷2
+    z = zero(eltype(c)) * zero(x) * zero(y)
+    k = length(c)
+    a1 = a2 = z
+    for i = n:-1:0
+        b1 = b2 = z
+        for j = n-i:-1:1
+            b1, b2 = 2*y*b1 - b2 + c[k], b1
+            k -= 1
+        end
+        rowsum = y*b1 - b2 + c[k]  # ∑ⱼ c[i,j] Tⱼ(y)
+        k -= 1
+        i == 0 && return x*a1 - a2 + rowsum
+        a1, a2 = 2*x*a1 - a2 + rowsum, a1
+    end
 end
 
 function destructure_boundary(fun::Function, boundingbox)  # hacky way to support arbitrary mask
@@ -685,30 +704,35 @@ function inrange_within_eps(x, range)
     x > range.left - eps(range.left) && x < range.right + eps(range.right)
 end
 
+# The plain value of a number, without any derivative information it carries. Whether a point is in
+# the domain must depend only on this. Number types that carry derivatives overload it (see ext/).
+primal(x) = x
+
 function nanwrapeval(f, x, y, domain, boundingbox)
 
     # if x ∉ first(boundingbox) || y ∉ last(boundingbox)
     #     return NaN
     # end
 
-    nanval = NaN * x * y  # for ForwardDiff
+    nanval = NaN * x * y  # same type as the inputs, so that any derivatives are NaN too
+    xval, yval = primal(x), primal(y)
 
-    if !inrange_within_eps(x, first(boundingbox)) || !inrange_within_eps(y, last(boundingbox))
+    if !inrange_within_eps(xval, first(boundingbox)) || !inrange_within_eps(yval, last(boundingbox))
         return nanval
     end
 
     for boundary in domain
         op, var, fun, range = destructure_boundary(boundary, boundingbox)
         if var == Polynomials.variable(:x₁)
-            if !check_condition(op, x, y, fun, range)
+            if !check_condition(op, xval, yval, fun, range)
                 return nanval
             end
         elseif var == Polynomials.variable(:x₂)
-            if !check_condition(op, y, x, fun, range)
+            if !check_condition(op, yval, xval, fun, range)
                 return nanval
             end
         elseif isnothing(var) # hacky way to support arbitrary mask op(x,y)
-            if !op(x, y)
+            if !op(xval, yval)
                 return nanval
             end
         else
