@@ -39,7 +39,65 @@ plot(u)
 ```
 ![Triangle solution](https://github.com/moroneyt/EmbossPDE.jl/blob/main/triangle.png)
 
-### Notes
-* See `examples` directory for more
+## Writing down a problem
+
+**Operators.** `operators(boundingbox, n)` returns `∂x, ∂y, B, X, Y, Fx, Fy`; take as many as you need. `X` and `Y` multiply by `x` and `y`, and `Fx(f)` and `Fy(f)` multiply by `f(x)` and `f(y)`. Combine them as matrices, e.g. `∂x^2 + ∂y^2 + 50^2*I` (with `using LinearAlgebra` for `I`).
+
+**Boundaries** are of the form `y => f(x)` or `x => f(y)`, where the right hand side is a number, a polynomial like `(y-3)/4`, or a function like `x -> sqrt(1-x^2)`. Give a range if the boundary doesn't span the bounding box: `top = y => 1, -1..0`.
+
+**Boundary conditions** are written with `B`:
+```
+B(bottom) => x^2                     # Dirichlet
+B(hypot)*(∂x-∂y) => 0                # Neumann
+2*B(right) + B(right)*∂x => 1        # Robin
+```
+To collect them, use a tuple rather than a vector: `solve(pde, bcs...; domain)`.
+
+**Solutions** are functions: `u(0.5, -0.25)` evaluates one, giving `NaN` outside the domain. They can be plotted with any Makie backend, and differentiated with ForwardDiff.
+
+## Time-dependent problems
+
+Include `∂t` in the PDE, and give an initial condition:
+```
+u₀(x,y) = 5*exp(-20*((x-0.4)^2 + (y+0.4)^2))
+
+u = solve(∂t - (∂x^2 + ∂y^2) => 0, bc1, bc2, bc3; domain, initial=u₀)
+plot(u(0.05))             # solution at t = 0.05
+frames = u(0:0.01:0.5)    # solutions at many times
+```
+The solution is computed with a matrix exponential, so there's no time step to choose. The PDE and boundary conditions can't themselves depend on time.
+
+## Eigenvalue problems
+
+```
+bcs = (B(bottom), B(right), B(hypot)) .=> 0
+λ, modes = eigenmodes(∂x^2 + ∂y^2, bcs...; domain)
+plot(modes[1])
+```
+This finds `λ` and `u` such that `(∂x^2 + ∂y^2)*u = λ*u`, for the 10 eigenvalues closest to zero (change this with `nev`).
+
+For anything else, `semidiscretise` gives you the matrix `H` for the system `y' = H*y`, and a `U` that converts between functions and vectors:
+```
+H, U = semidiscretise(∂x^2 + ∂y^2, bcs...; domain)
+u = U * exp(0.05*H) * (U \ u₀)
+```
+
+## What to expect
+
+`n` is the polynomial degree, and increasing it is the main thing to try if you need more accuracy.
+
+* If the solution is smooth, expect close to machine precision.
+* Corners usually make the solution less smooth. The examples with corners typically have relative errors of `1e-4` to `1e-7`.
+* `maxresidual`, shown after each solve, measures how well the equations are satisfied. It's a guide, not a bound on the error.
+
+### Requirements and limitations
+
+* Boundary data must be continuous, including where boundaries meet.
+* Every part of the boundary needs a boundary condition. A missing one may go unnoticed, and the solution will be wrong.
+* `solve` enforces the PDE on the whole bounding box, so the right hand side must make sense there, and not just in the domain.
+* Domains with holes don't generally work with `solve`. They can work with `eigenmodes` and `semidiscretise`: see `examples/Poisson/annulus.jl`.
+* Re-entrant corners, as in an L-shape, generally give poor accuracy.
+
+See the `examples` directory for more.
 
 [![Build Status](https://github.com/moroneyt/EmbossPDE.jl/actions/workflows/CI.yml/badge.svg?branch=main)](https://github.com/moroneyt/EmbossPDE.jl/actions/workflows/CI.yml?query=branch%3Amain)

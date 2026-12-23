@@ -6,11 +6,14 @@ using EmbossPDE: PDESolution, boundingbox
 using IntervalSets: width
 using Polynomials: Polynomial
 
+# The diagnostics describe a least squares solve, so they don't apply to eigenmodes
+hasdiagnostics(u::PDESolution) = hasproperty(u.cache, :svals)
+
 function Makie.plot(
     composed_u::ComposedFunction{T,PDESolution{U,V,W}};
     divisions=256, levels=20, size=(1200, 600),
     aspect=width(first(boundingbox(composed_u.inner))) / width(last(boundingbox(composed_u.inner))),
-    axis=(;), diagnostics=true, mask=true,
+    axis=(;), diagnostics=hasdiagnostics(composed_u.inner), mask=true,
     draw_boundary=false) where {T,U,V,W}
 
     Makie.plot(composed_u.inner; divisions, levels, size, aspect, axis, diagnostics, mask, draw_boundary, op_ = composed_u.outer)
@@ -19,7 +22,7 @@ end
 function Makie.plot(
     u::PDESolution; divisions=256, levels=20, size=(1200, 600),
     aspect=width(first(boundingbox(u))) / width(last(boundingbox(u))),
-    axis=(;), diagnostics=true, mask=true,
+    axis=(;), diagnostics=hasdiagnostics(u), mask=true,
     draw_boundary=false, op_ = identity
 )
     if length(divisions) == 1
@@ -53,7 +56,13 @@ function Makie.plot(
         draw_boundaries_(u.dom, u.boundingbox, max(gsx,gsy))
     end
     Makie.Colorbar(fig[1:3, 4], hm)
-    if diagnostics
+    if hasproperty(u.cache, :eigenvalue) && !haskey(axis, :title)
+        ax.title = "λ = " * string(round(u.cache.eigenvalue, sigdigits=8))
+    end
+    if hasproperty(u.cache, :time) && !haskey(axis, :title)
+        ax.title = "t = " * string(round(u.cache.time, sigdigits=5))
+    end
+    if diagnostics && hasdiagnostics(u)
         ax.title = "max |rₖ| / max |bₖ| = " * string(Float32(u.cache.maxresidual))
         N = length(u.c)
         n = round(Int, sqrt(1 / 4 + 2 * N) - 3 / 2)

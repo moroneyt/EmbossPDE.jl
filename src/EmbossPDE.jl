@@ -8,12 +8,12 @@ import Polynomials
 
 using DoubleFloats: Double64
 using IntervalSets: endpoints, (..)
-using LinearAlgebra: svd!, qr!, diag, norm
+using LinearAlgebra: svd, svd!, qr!, eigen, diag, norm
 using Polynomials: Polynomial, ChebyshevT
 
-import Base: +, -, *
+import Base: +, -, *, \
 
-export operators, variables, solve, (..)
+export operators, variables, solve, eigenmodes, semidiscretise, ∂t, (..)
 
 struct PDESolution{FloatType, Iter, CacheNamedTuple} <: Function
     n::Int
@@ -463,6 +463,8 @@ function check_equations(raweqns)
             error("Equations must be passed as separate arguments. To pass a tuple of them, use `...`, e.g. solve(pde, bcs...; domain).")
         elseif !(eqn isa Pair)
             error("Each equation must be of the form lhs => rhs.")
+        elseif first(eqn) isa Union{TimeDerivative, TimeOperator}
+            error("A time-dependent PDE must come first, and must involve derivatives in space, e.g. solve(∂t - (∂x^2 + ∂y^2) => 0, bcs...; domain, initial).")
         elseif first(eqn) isa MatrixAndFunction && isnothing(last(stripeqns(eqn)))
             # Collecting the PDE and boundary conditions in a vector converts them all to a common type
             error("The PDE and boundary conditions can't be collected in a vector. Pass them as separate arguments, or use a tuple, e.g. solve(pde, bcs...; domain) with bcs = (bc1, bc2).")
@@ -794,5 +796,9 @@ function (u::PDESolution{FloatType})(x,y; mask=true) where FloatType
         raweval(u, x, y)
     end
 end
+
+include("semidiscretise.jl")
+include("eigenmodes.jl")
+include("timedependent.jl")
 
 end # module EmbossPDE
