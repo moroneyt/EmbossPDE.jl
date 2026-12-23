@@ -62,6 +62,7 @@ MatrixAndFunction(A, f, var, boundingbox) = MatrixAndFunction{eltype(A), typeof(
 function (Base.:*)(mf::MatrixAndFunction, other::Union{Number, AbstractMatrix}) # e.g. B(blah)*∂x
     MatrixAndFunction(mf.A*other, mf.f, mf.var, mf.boundingbox)
 end
+(Base.:*)(a::Number, mf::MatrixAndFunction) = mf*a # e.g. 2*B(blah) + B(blah)*∂x
 function (Base.:-)(mf::MatrixAndFunction, mf2::MatrixAndFunction) # e.g. B(blah) - B(bleh)
     @assert mf.f == mf2.f
     @assert mf.var == mf2.var
@@ -284,6 +285,19 @@ function subs(s::Pair{Symbol, F}, n, nodes; prefun, boundingbox) where F
     end
 end
 
+# Boundaries are evaluated at points mapped to [-1,1]. Tidy up any that are outside by rounding error
+# only, and otherwise explain the problem in terms of the user's own coordinates.
+function check_inside_box(points, interval, message)
+    worst = argmax(p -> abs(primal(p)), points)
+    if abs(primal(worst)) > 1 + sqrt(eps(typeof(primal(worst))))
+        a, b = endpoints(interval)
+        value = Float64(primal(a + (1 + worst)*(b - a)/2))
+        error(message, " (it reaches ", round(value, sigdigits=4), ", outside ", Float64(primal(a)), "..", Float64(primal(b)), "). ",
+            "Enlarge the bounding box passed to `operators`, or restrict the boundary to a range, e.g. (y => f, a..b).")
+    end
+    [abs(primal(p)) > 1 ? oftype(p, sign(primal(p))) : p for p in points]
+end
+
 function subsx(funy, n, nodes; prefun, boundingbox)
     @debug "subsx(funy)"
 
@@ -302,8 +316,10 @@ function subsx(funy, n, nodes; prefun, boundingbox)
     A = zeros(FloatType, N,N)
     T(n,x) = cos(n*acos(x))
     W = reduce(hcat, T.(i,nodes) for i=0:n)
-    V = reduce(hcat, T.(i,prefun.(nodes)) for i=0:n)
-    Y = reduce(hcat, T.(i,funywrap.(prefun.(nodes))) for i=0:n)
+    ynodes = check_inside_box(prefun.(nodes), last(boundingbox), "The range of y for a boundary x = f(y) extends outside the bounding box")
+    xnodes = check_inside_box(funywrap.(ynodes), first(boundingbox), "A boundary x = f(y) leaves the bounding box in x")
+    V = reduce(hcat, T.(i,ynodes) for i=0:n)
+    Y = reduce(hcat, T.(i,xnodes) for i=0:n)
     # S = reduce(hcat, Y[:,i+1] .* V[:,j+1] for i=0:n for j=0:n if i+j ≤ n)  # too slow
     idx = [(i,j) for i=0:n for j=0:n if i+j ≤ n]
     S = zeros(FloatType, length(nodes), length(idx))
@@ -335,8 +351,10 @@ function subsy(funx, n, nodes; prefun, boundingbox)
     rows = 1 .+ [0;cumsum(n+1:-1:2)]
     T(n,x) = cos(n*acos(x))
     W = reduce(hcat, T.(i,nodes) for i=0:n)
-    V = reduce(hcat, T.(i,prefun.(nodes)) for i=0:n)
-    Y = reduce(hcat, T.(i,funxwrap.(prefun.(nodes))) for i=0:n)
+    xnodes = check_inside_box(prefun.(nodes), first(boundingbox), "The range of x for a boundary y = f(x) extends outside the bounding box")
+    ynodes = check_inside_box(funxwrap.(xnodes), last(boundingbox), "A boundary y = f(x) leaves the bounding box in y")
+    V = reduce(hcat, T.(i,xnodes) for i=0:n)
+    Y = reduce(hcat, T.(i,ynodes) for i=0:n)
     # S = reduce(hcat, V[:,i+1] .* Y[:,j+1] for i=0:n for j=0:n if i+j ≤ n) # too slow
     idx = [(i,j) for i=0:n for j=0:n if i+j ≤ n]
     S = zeros(FloatType, length(nodes), length(idx))
@@ -437,6 +455,20 @@ stripeqns(A) = A, :x₁₂, identity, nothing
 stripeqns(mfp::Pair{MatrixAndFunction{M,F}, T}) where {M,F,T} = first(mfp).A => last(mfp), first(mfp).var, first(mfp).f, first(mfp).boundingbox
 # somehow we also need this next one too, in case the boundary conditions are passed by the user in a vector rather than a tuple
 stripeqns(mfp::Pair{MatrixAndFunction{M}, T}) where {M,T} = first(mfp).A => last(mfp), first(mfp).var, first(mfp).f, first(mfp).boundingbox
+
+# Catch equations that weren't passed in a form that stripeqns recognises
+function check_equations(raweqns)
+    for eqn in raweqns
+        if eqn isa Union{Tuple, AbstractVector}
+            error("Equations must be passed as separate arguments. To pass a tuple of them, use `...`, e.g. solve(pde, bcs...; domain).")
+        elseif !(eqn isa Pair)
+            error("Each equation must be of the form lhs => rhs.")
+        elseif first(eqn) isa MatrixAndFunction && isnothing(last(stripeqns(eqn)))
+            # Collecting the PDE and boundary conditions in a vector converts them all to a common type
+            error("The PDE and boundary conditions can't be collected in a vector. Pass them as separate arguments, or use a tuple, e.g. solve(pde, bcs...; domain) with bcs = (bc1, bc2).")
+        end
+    end
+end
 
 function assemble(raweqns...; remove_empty_rows=true, pde_scaling=1)
 
@@ -583,7 +615,13 @@ function solve(raweqns...; domain, method=:qr, cutoff=nothing, remove_empty_rows
         error("Invalid method.  Must be :qr or :svd")
     end
 
+    check_equations(raweqns)
     A,b,idx,boundingbox,bfull,is_pde_equation = assemble(raweqns...; remove_empty_rows, pde_scaling)
+
+    if method == :qr && size(A,1) < size(A,2)
+        error("Not enough equations to determine the solution (", size(A,1), " equations for ", size(A,2), " unknowns). ",
+            "Is there a boundary condition on every part of the boundary?")
+    end
 
     eqns = first.(stripeqns.(raweqns))
 

@@ -125,6 +125,37 @@ end
         @test relerr(u(0, 0), -0.0599323802) < 1e-2
     end
 
+    @testset "Robin conditions" begin
+        ∂x, ∂y, B = operators(24)
+        others = (B(bottom) => x -> uexact(x, -1), B(top) => x -> uexact(x, 1), B(left) => y -> uexact(-1, y))
+        ranged = (x => 1, -1..1)
+        # ∂u/∂x + 2u = 3u for this solution
+        for lhs in (2*B(right) + B(right)*∂x, B(right)*(∂x + 2*one(∂x)), 2*B(ranged) + B(ranged)*∂x)
+            u = solve(∂x^2 + ∂y^2 => forcing, lhs => y -> 3uexact(1, y), others...; domain=square, show_info=false)
+            @test maxerror(u) < 1e-12
+        end
+    end
+
+    @testset "Error messages" begin
+        ∂x, ∂y, B = operators(8)
+        pde = ∂x^2 + ∂y^2 => 1
+        bcs = (B(bottom), B(top), B(left), B(right)) .=> 0
+        trysolve(eqns...) = solve(eqns...; domain=square, show_info=false)
+
+        @test_throws "leaves the bounding box in y (it reaches" B(y => 2x)
+        @test_throws "leaves the bounding box in x (it reaches 3.0, outside -1.0..1.0)" B(x => 3)
+        @test_throws "range of x for a boundary y = f(x) extends outside" B((y => 0, -2..0))
+        @test_throws "range of y for a boundary x = f(y) extends outside" B((x => 0, 0..2))
+        @test B(y => x -> 1 + 1e-15) isa EmbossPDE.MatrixAndFunction  # only rounding error
+
+        @test_throws "Not enough equations" trysolve(pde, bcs[1])
+        @test_throws "can't be collected in a vector" trysolve([pde, bcs...]...)
+        @test_throws "separate arguments" trysolve([pde, bcs...])
+        @test_throws "separate arguments" trysolve(pde, bcs)
+        @test_throws "lhs => rhs" trysolve(pde, B(bottom))
+        @test_throws "Must specify a PDE and boundary conditions" trysolve(pde)
+    end
+
     @testset "Default cutoff" begin
         for T in (Float32, Float64, EmbossPDE.Double64)
             @test eps(T) < EmbossPDE.default_cutoff(T) < sqrt(eps(T))
