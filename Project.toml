@@ -4,7 +4,6 @@ authors = ["Tim Moroney <t.moroney@qut.edu.au> and contributors"]
 version = "0.1.0-DEV"
 
 [deps]
-DoubleFloats = "497a8b3b-efae-58df-a0af-a86822472b78"
 GenericLinearAlgebra = "14197337-ba66-59df-a3e3-ca00e7dcff7a"
 IntervalSets = "8197267c-284f-5f27-9208-e0e47529a953"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
@@ -32,8 +31,9 @@ julia = "1.10"
 
 [extras]
 CairoMakie = "13f3f980-e62b-5c42-98c6-ff1f3baf88f0"
+DoubleFloats = "497a8b3b-efae-58df-a0af-a86822472b78"
 ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [targets]
-test = ["CairoMakie", "ForwardDiff", "Test"]
+test = ["CairoMakie", "DoubleFloats", "ForwardDiff", "Test"]

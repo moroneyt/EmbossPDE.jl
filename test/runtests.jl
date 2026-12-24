@@ -1,4 +1,5 @@
 using EmbossPDE
+using DoubleFloats: Double64
 using Test
 import CairoMakie
 import ForwardDiff
@@ -32,9 +33,8 @@ end
 
     @testset "Manufactured solution" begin
         @test maxerror(manufactured()) < 1e-12
-        @test maxerror(manufactured(method=:svd)) < 1e-12
-        @test maxerror(manufactured(refine=true)) < 1e-12
-        @test maxerror(manufactured(EmbossPDE.Double64)) < 1e-12
+        @test maxerror(manufactured(decomp=:svd)) < 1e-12
+        @test maxerror(manufactured(Double64)) < 1e-12
     end
 
     @testset "Masking" begin
@@ -61,24 +61,22 @@ end
         @test all(isnan, ForwardDiff.gradient(z -> u(z...), [2.0, 0.0]))  # outside the domain
         H = ForwardDiff.hessian(z -> u(z...), [1.0, 0.0])
         @test H ≈ [0 2exp(1); 2exp(1) 0] atol=1e-7
-        @test manufactured(EmbossPDE.Double64; n=8)(0.1, 0.2) isa EmbossPDE.Double64
+        @test manufactured(Double64; n=8)(0.1, 0.2) isa Double64
     end
 
     @testset "Differentiating through solve" begin
         ∂x, ∂y, B = operators(16)
         # ∇²u + k*u = f, with u = g on the bottom and zero on the other sides
-        function sample(p; refine)
+        function sample(p)
             k, f, g = p  # may be dual numbers
             u = solve(∂x^2 + ∂y^2 + k*one(∂x) => f, B(bottom) => g, B(top) => 0, B(left) => 0, B(right) => 0;
-                domain=square, show_info=false, refine)
+                domain=square, show_info=false)
             u(0.1, 0.2)
         end
         p = [1.0, 2.0, 3.0]
         h = 1e-4
-        for refine in (false, true)
-            differences = [(sample(p + h*e; refine) - sample(p - h*e; refine)) / 2h for e in ([1,0,0], [0,1,0], [0,0,1])]
-            @test ForwardDiff.gradient(p -> sample(p; refine), p) ≈ differences rtol=1e-7
-        end
+        differences = [(sample(p + h*e) - sample(p - h*e)) / 2h for e in ([1,0,0], [0,1,0], [0,0,1])]
+        @test ForwardDiff.gradient(sample, p) ≈ differences rtol=1e-7
     end
 
     # Benchmark values are from the corresponding files in examples/
@@ -157,7 +155,7 @@ end
     end
 
     @testset "Default cutoff" begin
-        for T in (Float32, Float64, EmbossPDE.Double64)
+        for T in (Float32, Float64, Double64)
             @test eps(T) < EmbossPDE.default_cutoff(T) < sqrt(eps(T))
         end
 
@@ -173,21 +171,51 @@ end
         @test maximum(abs, laplace(cutoff=eps()/2).c) > 1e5
     end
 
-    @testset "pde_scaling" begin
-        for pde_scaling in (0.1, 10), refine in (false, true)
-            u = manufactured(; pde_scaling, refine)
-            @test maxerror(u) < 1e-12
-            @test u.cache.maxresidual < 1e-12
-            @test maximum(abs, u.cache.residual) < 1e-11
+    @testset "Independence of units" begin
+        # The same problem on boxes of very different sizes. Mixed boundary conditions, second and fourth order.
+        function scaled(w, order)
+            ∂x, ∂y, B = operators([-w..w, -w..w], 20)
+            b, r, h = y => -w, x => w, y => x
+            g(x, y) = exp(x/w)*cos(y/w)
+            gx(x, y) = g(x, y)/w
+            gy(x, y) = -exp(x/w)*sin(y/w)/w
+            L = ∂x^2 + ∂y^2
+            slopes = (B(r)*∂x => y -> gx(w,y), B(h)*(∂x-∂y) => x -> gx(x,x) - gy(x,x))
+            if order == 2
+                eqns = (L => 0, B(b) => x -> g(x,-w), slopes...)
+            else
+                eqns = (L^2 => 0, B(b) => x -> g(x,-w), B(r) => y -> g(w,y), B(h) => x -> g(x,x), B(b)*∂y => x -> gy(x,-w), slopes...)
+            end
+            u = solve(eqns...; domain=(≥(b), ≤(r), ≤(h)), show_info=false)
+            maximum(abs(u(w*p, w*q) - g(w*p, w*q)) for (p,q) in samples if q ≤ p)
         end
+        for w in (1e-3, 1, 1e4), order in (2, 4)
+            @test scaled(w, order) < 1e-12
+        end
+
+        # A problem with corners, where the balance between the equations affects the answer
+        function corners(w)
+            ∂x, ∂y, B = operators([-w..w, -w..w], 24)
+            b, r, h = y => -w, x => w, y => x
+            u = solve(∂x^2 + ∂y^2 => 0, B(b) => x -> (x/w)^2, B(r) => y -> -y/w, B(h)*(∂x-∂y) => 0; domain=(≥(b), ≤(r), ≤(h)), show_info=false)
+            [u(w*p, w*q) for (p,q) in samples if q ≤ p]
+        end
+        @test corners(1e-3) ≈ corners(1) rtol=1e-10
+        @test corners(1e4) ≈ corners(1) rtol=1e-10
+    end
+
+    @testset "Residuals" begin
+        u = manufactured()
+        @test u.cache.maxresidual < 1e-12
+        @test maximum(abs, u.cache.residual) < 1e-11
     end
 
     @testset "Pure Neumann" begin
         # u = x² - y², determined only up to a constant
         ∂x, ∂y, B = operators(20)
-        for method in (:qr, :svd), scale_columns in (true, false)
+        for decomp in (:qr, :svd)
             u = solve(∂x^2 + ∂y^2 => 0, B(bottom)*∂y => 2, B(top)*∂y => -2, B(left)*∂x => -2, B(right)*∂x => 2;
-                domain=square, show_info=false, method, scale_columns)
+                domain=square, show_info=false, decomp)
             @test u(0.5, 0.2) - u(0, 0) ≈ 0.21
         end
     end
@@ -210,6 +238,43 @@ end
                 domain=square, show_info=false)(zero(T), zero(T))
         end
         @test plate(Float32, 24) ≈ plate(Float64, 24) rtol=1e-3
+    end
+
+    @testset "Nullspace method" begin
+        ∂x, ∂y, B, X, Y = operators(30)
+        L = ∂x^2 + ∂y^2
+        quiet = (; show_info=false)
+        circle(ρ) = x -> sqrt(max(0.0, ρ^2-x^2))
+        boundary = (y => circle(1), y => x -> -circle(1)(x), (y => circle(0.5), -0.5..0.5), (y => x -> -circle(0.5)(x), -0.5..0.5))
+        domain = ((x,y) -> 0.5^2 ≤ x^2 + y^2 ≤ 1,)
+        ring = [(ρ*cos(θ), ρ*sin(θ)) for ρ in 0.55:0.1:0.95 for θ in 0:0.5:6]
+
+        exact(ρ) = (1-ρ^2)/4 + 0.75/4/log(2)*log(ρ)
+        for decomp in (:svd, :qr)
+            u = solve(L => -1, (B.(boundary) .=> 0)...; domain, method=:nullspace, decomp, quiet...)
+            @test all(abs(u(p...) - exact(hypot(p...))) < 1e-5 for p in ring)
+        end
+
+        # Insulated, so H is singular and the solution is only determined up to a constant
+        insulated = (b -> B(b)*(X*∂x + Y*∂y) => 0).(boundary)
+        f(x, y) = (ρ = hypot(x, y); -4π^2*cos(2π*ρ) - 2π*sin(2π*ρ)/ρ)
+        for decomp in (:svd, :qr)
+            u = solve(L => f, insulated...; domain, method=:nullspace, decomp, quiet...)
+            errors = [u(p...) - cos(2π*hypot(p...)) for p in ring]
+            @test maximum(errors) - minimum(errors) < 1e-5
+            @test maximum(abs(u(p...)) for p in ring) < 10
+            @test u.cache.maxresidual < 1e-5
+            @test isnan(u(0, 0))
+        end
+        u = solve(L => 1, insulated...; domain, method=:nullspace, quiet...)  # no solution
+        @test u.cache.maxresidual > 0.5
+        @test maximum(abs(u(p...)) for p in ring) < 10
+
+        @test_throws "zero on the right hand side" solve(L => 0, B(boundary[1]) => 1; domain, method=:nullspace)
+        @test_throws "one PDE" solve(B(boundary[1]) => 0; domain, method=:nullspace)
+        @test_throws "Invalid method" solve(L => 0, B(boundary[1]) => 0; domain, method=:lu)
+        @test_throws "use decomp=:svd" solve(L => 0, B(boundary[1]) => 0; domain, method=:svd)
+        @test_throws "Invalid decomp" solve(L => 0, B(boundary[1]) => 0; domain, decomp=:lu)
     end
 
     @testset "Eigenmodes" begin
@@ -361,6 +426,19 @@ end
                 @test length(frames) == length(times)
                 @test all(difference(v, exact(t)) < 1e-7 for (v, t) in zip(frames, times))
             end
+        end
+
+        @testset "Steady state with forcing" begin
+            bcs = (B(bottom), B(right), B(hypot)) .=> 0
+            steady = solve(∂x^2 + ∂y^2 => -1, bcs...; domain, quiet...)
+            u = solve(∂t - (∂x^2 + ∂y^2) => 1, bcs...; domain, initial=0, quiet...)
+            @test difference(u(10), steady) < 1e-10
+            @test difference(u(0), (x,y) -> 0) < 1e-3
+            # A small net heating must not be mistaken for a steady state
+            insulated = (B(bottom)*∂y => 0, B(right)*∂x => 0, B(hypot)*(∂x-∂y) => 0)
+            wave(x, y) = cos(π*x) + cos(π*y)
+            u = solve(∂t - (∂x^2 + ∂y^2) => (x,y) -> π^2*wave(x,y) + 1e-3, insulated...; domain, initial=wave, quiet...)
+            @test difference(u(100), (x,y) -> wave(x,y) + 0.1) < 1e-4
         end
 
         @testset "Forcing" begin

@@ -59,9 +59,15 @@ function solve(pde::Pair{<:TimeOperator}, bcs...; domain, initial, show_info=tru
     H, U = semidiscretise(-A, (first(bc) => 0 for bc in bcs)...; domain)
 
     if all(iszerorhs, last.(bcs))
+        # Subtracting the steady solution is more accurate if there's forcing, but it isn't always possible.
+        # There isn't one if H is singular, and solve can't find it if the domain has a hole.
         steady = nothing
-        u₀ = initial
-        forcing = U \ f
+        if !iszerorhs(f) && last(solve_reduced(H, zeros(eltype(H), size(H, 1)))) == size(H, 1)
+            candidate = solve(A => f, bcs...; domain, show_info=false)
+            if candidate.cache.maxresidual < 0.01
+                steady = candidate
+            end
+        end
     else
         # Remove the nonzero boundary values, and the forcing, by subtracting the steady solution
         steady = solve(A => f, bcs...; domain, show_info=false)
@@ -69,6 +75,12 @@ function solve(pde::Pair{<:TimeOperator}, bcs...; domain, initial, show_info=tru
             # Can't tell a problem with no steady solution from one that's only poorly resolved
             @warn "The steady solution needed for the nonzero boundary values is inaccurate, so this solution will be too (maxresidual = $(steady.cache.maxresidual)). Boundary values that clash at a corner can cause this, and increasing the polynomial degree may help. It won't help if the domain has a hole, or if there's no steady solution, e.g. because of a net flux through the boundary."
         end
+    end
+
+    if isnothing(steady)
+        u₀ = initial
+        forcing = U \ f
+    else
         u₀ = (x,y) -> sample(initial, x, y) - steady(x, y; mask=false)
         forcing = zeros(eltype(H), size(H, 1))
     end

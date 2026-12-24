@@ -1,12 +1,10 @@
 module EmbossPDE
 
-import DoubleFloats
 import GenericLinearAlgebra
 import IntervalSets
 import LinearAlgebra
 import Polynomials
 
-using DoubleFloats: Double64
 using IntervalSets: endpoints, (..)
 using LinearAlgebra: svd, svd!, qr!, eigen, diag, norm
 using Polynomials: Polynomial, ChebyshevT
@@ -472,7 +470,19 @@ function check_equations(raweqns)
     end
 end
 
-function assemble(raweqns...; remove_empty_rows=true, pde_scaling=1)
+# Typical size of an operator, used to balance the equations in a way that doesn't depend on the units.
+# The size on the whole basis grows rapidly with the degree, which would leave the PDE with too little weight,
+# so contributions from degree d are divided by 4^(d-1). Then u, and its derivatives, all have a size of about 1
+# (up to 3 for fourth derivatives) if the bounding box is [-1,1]×[-1,1].
+function operator_size(A)
+    T = eltype(A)
+    n = round(Int, sqrt(1/4 + 2*size(A,2)) - 3/2)
+    degrees = (i+j for i=0:n for j=0:n-i)
+    s = maximum(maximum(abs, col) * T(1/4)^max(d-1, 0) for (d, col) in zip(degrees, eachcol(A)))
+    iszero(s) ? one(T) : s
+end
+
+function assemble(raweqns...)
 
     # the code just sort of evolved to this point, which looks a bit hacky
     eqns_and_prefuns_and_boundingboxes = stripeqns.(raweqns)
@@ -480,8 +490,6 @@ function assemble(raweqns...; remove_empty_rows=true, pde_scaling=1)
     vars = getindex.(eqns_and_prefuns_and_boundingboxes, 2)
     prefuns = getindex.(eqns_and_prefuns_and_boundingboxes, 3)
     boundingboxes = getindex.(eqns_and_prefuns_and_boundingboxes, 4)
-
-    is_pde_equation = isnothing.(boundingboxes)
 
     ubb = unique(boundingboxes)
     # We expect to get [nothing, boundingbox] from the PDE and its boundary conditions.
@@ -522,20 +530,21 @@ function assemble(raweqns...; remove_empty_rows=true, pde_scaling=1)
     # ...we might want to omit rows from [A b] that are entirely zeros
     keeprow = ones(Bool, N, neq)
     # keeprow = trues(N, neq)   # BitMatrix, not thread-safe
-    if remove_empty_rows
-        for j = 1:neq
-            Aj = first(eqns[j])
-            # Each equation is judged against its own scale, and its matrix and right hand side
-            # separately, so that a large PDE operator or forcing term can't swamp genuine rows.
-            Acutoff = eps(MatrixFloatType) * maximum(abs, Aj)
-            bcutoff = eps(MatrixFloatType) * maximum(abs, @view B[:,j])
-            Threads.@threads for i = 1:N
-                @views if isemptyrow(Aj[i,:], B[i,j], Acutoff, bcutoff)
-                    keeprow[i,j] = false
-                end
+    for j = 1:neq
+        Aj = first(eqns[j])
+        # Each equation is judged against its own scale, and its matrix and right hand side
+        # separately, so that a large PDE operator or forcing term can't swamp genuine rows.
+        Acutoff = eps(MatrixFloatType) * maximum(abs, Aj)
+        bcutoff = eps(MatrixFloatType) * maximum(abs, @view B[:,j])
+        Threads.@threads for i = 1:N
+            @views if isemptyrow(Aj[i,:], B[i,j], Acutoff, bcutoff)
+                keeprow[i,j] = false
             end
         end
     end
+
+    # Scale each equation so that the balance between them doesn't depend on the units
+    scales = [1 / operator_size(first(eqns[j])) for j = 1:neq]
 
     # Now copy across the rows that we want to keep.
     nkeepeq = sum(keeprow)
@@ -547,41 +556,39 @@ function assemble(raweqns...; remove_empty_rows=true, pde_scaling=1)
         Aj = first(eqns[j])
         @views A[blockidxs[j]+1:blockidxs[j+1], :] = Aj[keeprow[:,j], :]
         @views b[blockidxs[j]+1:blockidxs[j+1]] = B[keeprow[:,j], j]
-        if is_pde_equation[j]
-            A[blockidxs[j]+1:blockidxs[j+1], :] .*= pde_scaling
-            b[blockidxs[j]+1:blockidxs[j+1]] .*= pde_scaling
-            B[:,j] .*= pde_scaling  # keep the full right hand side consistent with A and b
-        end
+        A[blockidxs[j]+1:blockidxs[j+1], :] .*= scales[j]
+        b[blockidxs[j]+1:blockidxs[j+1]] .*= scales[j]
+        B[:,j] .*= scales[j]  # keep the full right hand side consistent with A and b
     end
 
     # Check we didn't stuff up the indexing
     # @assert isequal(reduce(vcat, M for M in first.(eqns))[keeprow[:],:], A)
     # @assert isequal(B[keeprow[:]], b)
 
-A, b, keeprow[:], boundingbox, B[:], is_pde_equation
+A, b, keeprow[:], boundingbox, B[:], scales
 
 end
 
-function factorise!(A; method)
-    if method == :qr
+function factorise!(A; decomp)
+    if decomp == :qr
         F = qr!(A, LinearAlgebra.ColumnNorm())
         svals = abs.(diag(F.R))  # sort of not really
-    elseif method == :svd
+    elseif decomp == :svd
         F = svd!(A)
         svals = F.S
     else
-        error("Bad method.")
+        error("Bad decomp.")
     end
     F, svals
 end
 
-function linsolve(F, b; method, rtol)
-    if method == :qr
+function linsolve(F, b; decomp, rtol)
+    if decomp == :qr
         qrsolve(F, b; rtol)
-    elseif method == :svd
+    elseif decomp == :svd
         svdsolve(F, b; rtol)
     else
-        error("Bad method.")
+        error("Bad decomp.")
     end
 end
 
@@ -601,26 +608,30 @@ function svdsolve(F, b; rtol)
     @views F.Vt[1:k,:]' * (F.S[1:k] .\ (F.U[:,1:k]' * b))
 end
 
-extended_precision(x::Float32) = Float64(x)
-extended_precision(x::Float64) = Double64(x)
-extended_precision(x::Double64) = BigFloat(x)
-
 # Relative cutoff below which singular values are discarded. Some combinations of the basis functions
 # are nearly zero on the domain but not on the rest of the bounding box. The equations barely see them,
 # so their coefficients are mostly amplified rounding error. The cutoff must sit safely above the
 # rounding level, but low enough not to discard anything that a smooth solution needs.
 default_cutoff(FloatType) = eps(FloatType)^(3/4)
 
-function solve(raweqns...; domain, method=:qr, cutoff=nothing, remove_empty_rows=true, refine=false, scale_columns=true, pde_scaling=1, show_info=true)
+function solve(raweqns...; domain, method=:leastsquares, decomp=:qr, cutoff=nothing, show_info=true)
 
-    if method ∉ (:qr, :svd)
-        error("Invalid method.  Must be :qr or :svd")
+    if method ∈ (:qr, :svd)
+        error("Invalid method.  To choose the matrix decomposition, use decomp=:$method")
+    elseif method ∉ (:leastsquares, :nullspace)
+        error("Invalid method.  Must be :leastsquares or :nullspace")
+    elseif decomp ∉ (:qr, :svd)
+        error("Invalid decomp.  Must be :qr or :svd")
+    end
+
+    if method == :nullspace  # for domains with holes
+        return solve_nullspace(raweqns...; domain, decomp, cutoff, show_info)
     end
 
     check_equations(raweqns)
-    A,b,idx,boundingbox,bfull,is_pde_equation = assemble(raweqns...; remove_empty_rows, pde_scaling)
+    A,b,idx,boundingbox,bfull,scales = assemble(raweqns...)
 
-    if method == :qr && size(A,1) < size(A,2)
+    if decomp == :qr && size(A,1) < size(A,2)
         error("Not enough equations to determine the solution (", size(A,1), " equations for ", size(A,2), " unknowns). ",
             "Is there a boundary condition on every part of the boundary?")
     end
@@ -630,34 +641,17 @@ function solve(raweqns...; domain, method=:qr, cutoff=nothing, remove_empty_rows
     FloatType = eltype(A)
     rtol = isnothing(cutoff) ? default_cutoff(FloatType) : cutoff
 
-    if scale_columns
-        colnorms = norm.(eachcol(A))
-        colnorms[iszero.(colnorms)] .= 1  # e.g. the constant mode in a pure Neumann problem
-        A ./= colnorms'
-    end
+    # Scale the columns, so that the cutoff doesn't discard low degree polynomials. Their columns are small
+    # because derivatives barely see them, but they matter the most.
+    colnorms = norm.(eachcol(A))
+    colnorms[iszero.(colnorms)] .= 1  # e.g. the constant mode in a pure Neumann problem
+    A ./= colnorms'
 
-    F, svals = factorise!(A; method)
-    c = linsolve(F, b; method, rtol)
-
-    if scale_columns
-        c ./= colnorms
-    end
-
-    CoefficientType = eltype(c)
-
-    if refine # iterative refinement in extended precision
-        # we overwrote A to save memory, but we can still get the residual from the original inputs
-        bfit_extended_precision = reduce(vcat, (is_pde_equation[i] ? pde_scaling*(M*extended_precision.(c)) : M*extended_precision.(c) for (i,M) in pairs(first.(eqns))))
-        r = extended_precision.(b) - bfit_extended_precision[idx]
-        δc = linsolve(F, r; method, rtol) # n.b. rtol is _not_ the extended precision rtol
-        if scale_columns
-            δc ./= colnorms
-        end
-        c = CoefficientType.(c + δc)
-    end
+    F, svals = factorise!(A; decomp)
+    c = linsolve(F, b; decomp, rtol) ./ colnorms
 
     # compute fitted b based on the full inputs as a further check we didn't stuff up
-    bfit = reduce(vcat, (is_pde_equation[i] ? pde_scaling*(M*c) : M*c for (i,M) in pairs(first.(eqns))))
+    bfit = reduce(vcat, (scales[i]*(M*c) for (i,M) in pairs(first.(eqns))))
     # bfit = reduce(vcat, (M*c for M in first.(eqns))) # no omitting zero rows here
 
     # @assert all(iszero, bfit[.!idx])   # TODO: re-enable this check with a suitable tolerance
@@ -798,6 +792,7 @@ function (u::PDESolution{FloatType})(x,y; mask=true) where FloatType
 end
 
 include("semidiscretise.jl")
+include("nullspace.jl")
 include("eigenmodes.jl")
 include("timedependent.jl")
 

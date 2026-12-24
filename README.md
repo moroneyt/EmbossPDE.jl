@@ -95,7 +95,7 @@ u = U * exp(0.05*H) * (U \ u₀)
 * Boundary data must be continuous, including where boundaries meet.
 * Every part of the boundary needs a boundary condition. A missing one may go unnoticed, and the solution will be wrong.
 * `solve` enforces the PDE on the whole bounding box, so the right hand side must make sense there, and not just in the domain.
-* Domains with holes don't generally work with `solve`. They can work with `eigenmodes` and `semidiscretise`: see `examples/Poisson/annulus.jl`.
+* For domains with holes, use `solve(...; method=:nullspace)`, which needs zero boundary data. It's slower than the default `method=:leastsquares`, and less accurate for domains without holes. See `examples/Poisson/annulus.jl`.
 * Re-entrant corners, as in an L-shape, generally give poor accuracy.
 
 See the `examples` directory for more.
