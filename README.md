@@ -51,11 +51,19 @@ B(bottom) => x^2                     # Dirichlet
 B(hypot)*(∂x-∂y) => 0                # Neumann
 2*B(right) + B(right)*∂x => 1        # Robin
 ```
-They can also be complex, such as an absorbing boundary `B(right)*∂x - im*k*B(right) => 0`, and so can the PDE. Plot a complex solution with `plot(real(u))`, `plot(imag(u))` or `plot(abs(u))`.
+They can also be complex, such as an absorbing boundary `B(right)*∂x - im*k*B(right) => 0`, and so can the PDE. Plot a complex solution with `plot(real(u))`, `plot(imag(u))` or `plot(abs ∘ u)`.
 
 To collect them, use a tuple rather than a vector: `bcs = (bc1, bc2, bc3)`, then `solve(pde, bcs; domain)`.
 
 **Solutions** are functions: `u(0.5, -0.25)` evaluates one, giving `NaN` outside the domain. They can be plotted with any Makie backend, and differentiated with ForwardDiff.
+
+The operators can also be applied to a solution, using the same notation as the PDE:
+```
+ux = ∂x*u
+uy = ∂y*u
+ux(0.5, -0.25)
+plot(ux)
+```
 
 ## Time-dependent problems
 

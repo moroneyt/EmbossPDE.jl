@@ -21,10 +21,36 @@ struct PDESolution{FloatType, Iter, CacheNamedTuple, Box} <: Function
     cache::CacheNamedTuple
 end
 coeffs(u::PDESolution) = u.c
-# The parts of a complex solution, e.g. for plot(real(u))
+# Operations that give another solution. For anything else use composition, e.g. abs ∘ u
 Base.real(u::PDESolution) = PDESolution(u.n, real(u.c), u.boundingbox, u.dom, u.cache)
 Base.imag(u::PDESolution) = PDESolution(u.n, imag(u.c), u.boundingbox, u.dom, u.cache)
-Base.abs(u::PDESolution) = abs ∘ u
+Base.conj(u::PDESolution) = PDESolution(u.n, conj(u.c), u.boundingbox, u.dom, (;))
+
+# Keep the solution innermost, so f ∘ (g ∘ u) becomes (f ∘ g) ∘ u and plotting can always find it
+Base.:∘(f, g::ComposedFunction{<:Any,<:PDESolution}) = (f ∘ g.outer) ∘ g.inner
+
+# Apply an operator to a solution, e.g. ∂x*u or (∂x^2 + ∂y^2)*u
+function (Base.:*)(A::AbstractMatrix, u::PDESolution)
+    if size(A, 2) != length(u.c)
+        error("The operator and the solution have different polynomial degrees. Use the operators that the solution was computed with.")
+    end
+    reconstitute(A*u.c, u.boundingbox, u.dom; cache=(;))
+end
+
+(Base.:*)(a::Number, u::PDESolution) = reconstitute(a*u.c, u.boundingbox, u.dom; cache=(;))
+(Base.:*)(u::PDESolution, a::Number) = a*u
+(Base.:/)(u::PDESolution, a::Number) = reconstitute(u.c/a, u.boundingbox, u.dom; cache=(;))
+(Base.:-)(u::PDESolution) = -1*u
+(Base.:+)(u::PDESolution, v::PDESolution) = combine(+, u, v)
+(Base.:-)(u::PDESolution, v::PDESolution) = combine(-, u, v)
+
+function combine(op, u, v)
+    if u.n != v.n || u.boundingbox != v.boundingbox
+        error("Solutions can only be combined if they have the same polynomial degree and bounding box.")
+    end
+    dom = u.dom == v.dom ? u.dom : (u.dom..., v.dom...)  # where both are defined
+    reconstitute(op(u.c, v.c), u.boundingbox, dom; cache=(;))
+end
 domain(u::PDESolution) = domget.(u.dom)
 boundingbox(u::PDESolution) = u.boundingbox
 domget(d::Base.Fix2) = (d.f, d.x)   # convert ≤(blah) to (≤, blah)
@@ -685,8 +711,12 @@ Boundary conditions can be separate arguments or collected in tuples, but not in
 
 `u(x,y)` evaluates the solution, giving `NaN` outside the domain, and `plot(u)` plots it if a Makie backend is loaded.
 
+Operators can be applied to a solution, giving another that can be evaluated and plotted: `∂x*u`, `(∂x^2 + ∂y^2)*u` and so
+on. Use the same operators as in the PDE. Those for a different bounding box would give the wrong answer. Solutions
+can also be added, subtracted and scaled, e.g. `u - v` or `2u`.
+
 The PDE and boundary conditions can be complex, e.g. `B(right)*∂x - im*k*B(right) => 0`. To plot a complex solution
-use `plot(real(u))`, `plot(imag(u))` or `plot(abs(u))`.
+use `plot(real(u))`, `plot(imag(u))` or `plot(abs ∘ u)`.
 
 Every part of the boundary needs a boundary condition, and boundary values must be continuous, including where
 boundaries meet. A missing boundary condition may go unnoticed.

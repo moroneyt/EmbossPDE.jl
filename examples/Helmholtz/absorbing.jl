@@ -27,4 +27,4 @@ bcs = (-B(bottom)*∂y - im*k*B(bottom) => 0,
 # Solution
 u = solve(pde, bcs; domain)
 plot(real(u))
-# plot(abs(u))
+# plot(abs ∘ u)

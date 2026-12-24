@@ -1,7 +1,5 @@
 using EmbossPDE
 using GLMakie
-using LinearAlgebra
-using ForwardDiff: gradient, hessian
 shg = fig -> display(GLMakie.Screen(), fig)
 
 n = 60  # polynomial degree
@@ -27,15 +25,13 @@ u = solve(pde, bc1, bc2, bc3; domain)
 plot(u) |> shg
 
 ## Residuals
-∇(u)  = (x,y) -> gradient(X->u(X...), [x,y])
-∇²(u) = (x,y) -> tr(hessian(X->u(X...), [x,y]))
-
 # PDE
-plot(∇² ∘ u; diagnostics=false, axis=(title="∇²u",)) |> shg
+plot((∂x^2 + ∂y^2)*u; axis=(title="∇²u",)) |> shg
 
 # Boundaries
+slope = (∂x-∂y)*u
 fig = Figure()
 lines(fig[1, 1], -1..1, x -> u(x,-1) - x^2,    axis=(title="bottom",))
 lines(fig[2, 1], -1..1, y -> u(1,y) + y,       axis=(title="right",))
-lines(fig[3, 1], -1..1, a -> ∇(u)(a,a)⋅[1,-1], axis=(title="hypot",))
+lines(fig[3, 1], -1..1, a -> slope(a,a),       axis=(title="hypot",))
 fig |> shg

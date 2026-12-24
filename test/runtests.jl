@@ -79,6 +79,46 @@ end
         end
     end
 
+    @testset "Applying operators to solutions" begin
+        ∂x, ∂y, B, X, Y = operators([0..2, -1..1], 24)
+        l, r = x => 0, x => 2
+        g(x, y) = exp(x)*cos(y)
+        domain = (≥(bottom), ≤(top), ≥(l), ≤(r), (x,y) -> x + y < 2.5)
+        bcs = (B(bottom) => x -> g(x,-1), B(top) => x -> g(x,1), B(l) => y -> g(0,y), B(r) => y -> g(2,y))
+        u = solve(∂x^2 + ∂y^2 => 0, bcs; domain, show_info=false)
+        points = [(a, b) for a in 0.0:0.5:2.0 for b in -1.0:0.5:0.0]
+        agrees(v, f) = all(isapprox(v(p...), f(p...); atol=1e-9) for p in points)
+
+        @test agrees(∂x*u, g)
+        @test agrees(∂y*u, (x,y) -> -exp(x)*sin(y))
+        @test agrees(∂y*(∂x*u), (x,y) -> -exp(x)*sin(y))
+        @test agrees((∂x^2 + ∂y^2)*u, (x,y) -> 0)
+        @test agrees((X*∂x + Y*∂y)*u, (x,y) -> x*g(x,y) - y*exp(x)*sin(y))
+        @test agrees(im*∂x*u, (x,y) -> im*g(x,y))
+        @test isnan((∂x*u)(1.9, 0.9)) && !isnan((∂x*u)(1.4, 0.9))
+
+        v = ∂y*u
+        @test agrees(u + v, (x,y) -> exp(x)*(cos(y) - sin(y)))
+        @test agrees(2u - v/2, (x,y) -> exp(x)*(2cos(y) + sin(y)/2))
+        @test agrees(-u*3, (x,y) -> -3g(x,y))
+        w = solve(∂x^2 + ∂y^2 => 0, bcs; domain=((x,y) -> x > 1,), show_info=false)
+        @test isnan((u - w)(0.5, 0)) && isnan((u - w)(1.9, 0.9)) && abs((u - w)(1.5, 0)) < 1e-9
+
+        @test_throws "different polynomial degrees" first(operators([0..2, -1..1], 10))*u
+        @test_throws "same polynomial degree and bounding box" u - manufactured(n=24)
+        heat = solve(∂t - (∂x^2 + ∂y^2) => 0, bcs; domain, initial=g, show_info=false)
+        @test agrees(∂x*heat(0.1), g)
+    end
+
+    @testset "Composing with solutions" begin
+        u = manufactured(n=12)
+        for f in (exp ∘ u, exp ∘ (cos ∘ u), exp ∘ (cos ∘ (sin ∘ abs ∘ u)), (exp ∘ cos) ∘ (sin ∘ u))
+            @test f.inner === u
+        end
+        @test (exp ∘ (cos ∘ abs ∘ u))(0.3, 0.2) == exp(cos(abs(u(0.3, 0.2))))
+        @test !any(pair -> any(m -> m.name === :∘, pair), detect_ambiguities(EmbossPDE))
+    end
+
     @testset "Differentiating through solve" begin
         ∂x, ∂y, B = operators(16)
         # ∇²u + k*u = f, with u = g on the bottom and zero on the other sides
@@ -541,7 +581,8 @@ end
             u = solve(L + k^2*id => 0, values; domain=square, quiet...)
             @test real(u)(0.1, 0.2) ≈ real(wave(0.1, 0.2))
             @test imag(u)(0.1, 0.2) ≈ imag(wave(0.1, 0.2))
-            @test abs(u)(0.1, 0.2) ≈ 1
+            @test (abs ∘ u)(0.1, 0.2) ≈ 1
+            @test conj(u)(0.1, 0.2) ≈ conj(wave(0.1, 0.2))
             @test isnan(u(2, 0))
             u = solve(L + (3+2im)*id => (x,y) -> (3+2im+λ)*standing(x,y), zerobcs; domain=square, method=:nullspace, quiet...)
             @test difference(u, standing) < 1e-10
@@ -602,7 +643,6 @@ end
 
     @testset "Plotting extension" begin
         u = manufactured(n=12)
-        doubled(u) = (x, y; kwargs...) -> 2u(x, y; kwargs...)
         ∂x, ∂y, B = operators(12)
         H, U = semidiscretise(∂x^2 + ∂y^2, ((B(bottom), B(top), B(left), B(right)) .=> 0)...; domain=square)
         _, modes = eigenmodes(∂x^2 + ∂y^2, ((B(bottom), B(top), B(left), B(right)) .=> 0)...; domain=square, nev=1, show_info=false)
@@ -613,11 +653,23 @@ end
                     CairoMakie.plot(U * (U \ 1); divisions=32),
                     CairoMakie.plot(modes[1]; divisions=32),
                     CairoMakie.plot(evolving(0.1); divisions=32),
-                    (CairoMakie.plot(f(complex_u); divisions=32) for f in (real, imag, abs))...,
+                    CairoMakie.plot(∂x*u; divisions=32),
+                    (CairoMakie.plot(f(complex_u); divisions=32) for f in (real, imag, conj ∘ real))...,
+                    CairoMakie.plot(abs ∘ complex_u; divisions=32),
                     CairoMakie.plot(u; divisions=32, diagnostics=false, draw_boundary=true),
-                    CairoMakie.plot(doubled ∘ u; divisions=32, mask=false))
+                    CairoMakie.plot(sqrt ∘ abs ∘ u; divisions=32, mask=false),
+                    CairoMakie.plot(sqrt ∘ abs ∘ (∂x*u + im*(∂y*u)); divisions=32))
             @test fig isa CairoMakie.Figure
             @test !isempty(sprint(show, MIME("image/png"), fig))
+        end
+
+        @test_throws "The values are complex" CairoMakie.plot(exp ∘ complex_u; divisions=32)
+
+        # What's plotted is what evaluating gives
+        for f in (∂x*u, exp ∘ u, abs ∘ complex_u, sqrt ∘ abs ∘ complex_u, exp ∘ (sqrt ∘ abs ∘ complex_u), (exp ∘ sqrt) ∘ (cos ∘ abs ∘ complex_u))
+            heatmap = first(p for p in CairoMakie.plot(f; divisions=8).content[1].scene.plots if p isa CairoMakie.Heatmap)
+            grid = range(-1, 1, length=8)
+            @test heatmap[3][] ≈ [f(a, b) for a in grid, b in grid]
         end
     end
 end

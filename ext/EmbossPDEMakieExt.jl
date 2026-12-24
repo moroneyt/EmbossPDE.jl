@@ -9,6 +9,7 @@ using Polynomials: Polynomial
 # The diagnostics describe a least squares solve, so they don't apply to eigenmodes
 hasdiagnostics(u::PDESolution) = hasproperty(u.cache, :svals)
 
+# plot(f ∘ u) plots f(u(x,y)), e.g. plot(abs ∘ u) or plot(sqrt ∘ u)
 function Makie.plot(
     composed_u::ComposedFunction{T,<:PDESolution};
     divisions=256, levels=20, size=(1200, 600),
@@ -26,7 +27,7 @@ function Makie.plot(
     draw_boundary=false, op_ = identity
 )
     if op_ === identity && eltype(u.c) <: Complex
-        error("The solution is complex, so choose what to plot: plot(real(u)), plot(imag(u)) or plot(abs(u)).")
+        error("The solution is complex, so choose what to plot: plot(real(u)), plot(imag(u)) or plot(abs ∘ u).")
     end
 
     if length(divisions) == 1
@@ -45,13 +46,16 @@ function Makie.plot(
     bb = boundingbox(u)
     xgrid = range(first(bb).left, first(bb).right, length=gsx)
     ygrid = range(last(bb).left, last(bb).right, length=gsy)
-    Z = zeros(gsx, gsy)
+    values = zeros(ComplexF64, gsx, gsy)
     Threads.@threads for i = 1:gsx
         for j = 1:gsy
-            # op(u) can just accept (x,y) if no mask
-            Z[i, j] = mask ? op_(u)(xgrid[i], ygrid[j]) : op_(u)(xgrid[i], ygrid[j]; mask)
+            values[i, j] = op_(u(xgrid[i], ygrid[j]; mask))
         end
     end
+    if any(!iszero ∘ imag, values)
+        error("The values are complex, so choose what to plot, e.g. plot(real ∘ f ∘ u) or plot(abs ∘ f ∘ u).")
+    end
+    Z = real(values)
     fig = Makie.Figure(; size)
     ax, hm = Makie.heatmap(fig[1:3, 1:3], xgrid, ygrid, Z; axis)
     ax.aspect = aspect
