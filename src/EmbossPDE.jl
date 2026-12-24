@@ -110,15 +110,15 @@ end
 chebT(FloatType, n) = ChebyshevT(FloatType.(LinearAlgebra.I(n+1)[n+1,:]))
 chebT(FloatType, n, symbol) = ChebyshevT(FloatType.(LinearAlgebra.I(n+1)[n+1,:]), symbol)
 
-function diffx(FloatType, n; degree::Integer=1)
-    D1d = D1dmat(FloatType, n)^degree
+function diffx(FloatType, n)
+    D1d = D1dmat(FloatType, n)
     D = kron(D1d,LinearAlgebra.I(n+1))
     idx = (i+j for i=0:n for j=0:n) .≤ n
     D[idx, idx]
 end
 
-function diffy(FloatType, n; degree::Integer=1)
-    D1d = D1dmat(FloatType, n)^degree
+function diffy(FloatType, n)
+    D1d = D1dmat(FloatType, n)
     D = kron(LinearAlgebra.I(n+1),D1d)
     idx = (i+j for i=0:n for j=0:n) .≤ n
     D[idx, idx]
@@ -418,9 +418,9 @@ function subsy(val::Number, n, nodes; prefun, boundingbox)
 end
 
 """
-    ∂x, ∂y, B, X, Y, F = operators(n; maxdegree=1)
-    ∂x, ∂y, B, X, Y, F = operators(boundingbox, n; maxdegree=1)
-    ∂x, ∂y, B, X, Y, F = operators(FloatType, boundingbox, n; maxdegree=1)
+    ∂x, ∂y, B, X, Y, F = operators(n)
+    ∂x, ∂y, B, X, Y, F = operators(boundingbox, n)
+    ∂x, ∂y, B, X, Y, F = operators(FloatType, boundingbox, n)
 
 The building blocks for writing down a PDE and its boundary conditions, using polynomials of degree `n`.
 Take as many as you need, e.g. `∂x, ∂y, B = operators(30)`.
@@ -447,12 +447,9 @@ doesn't span the bounding box, give a range too:
     arc    = y => x -> sqrt(1-x^2)
     top    = y => 1, -1/2..1/2     # only for x between -1/2 and 1/2
 
-With `maxdegree=k`, `∂x` and `∂y` are instead tuples of the derivatives up to order `k`, so that `∂x[2]` is the
-second derivative.
-
 See also [`variables`](@ref), [`solve`](@ref).
 """
-function operators(FloatType, boundingbox_, n; maxdegree::Integer=1)
+function operators(FloatType, boundingbox_, n)
     np = 2*n
     prenodes = [(2 * FloatType(k) - 1) * FloatType(π) / (2 * FloatType(np)) for k = np:-1:1]
     nodes = cos.(prenodes)
@@ -471,11 +468,6 @@ function operators(FloatType, boundingbox_, n; maxdegree::Integer=1)
     Dx = diffx(FloatType, n) / scalex
     Dy = diffy(FloatType, n) / scaley
 
-    if maxdegree > 1
-        Dx = tuple(Dx, (diffx(FloatType, n; degree=k) / scalex^k for k=2:maxdegree)...)
-        Dy = tuple(Dy, (diffy(FloatType, n; degree=k) / scaley^k for k=2:maxdegree)...)
-    end
-
     B = SubstitutionOperator{FloatType}(n, nodes, boundingbox)
 
     X = mulx(FloatType, n) * scalex + LinearAlgebra.I * shiftx
@@ -486,8 +478,8 @@ function operators(FloatType, boundingbox_, n; maxdegree::Integer=1)
     Dx, Dy, B, X, Y, F
 end
 
-operators(boundingbox, n; maxdegree=1) = operators(Float64, boundingbox, n; maxdegree)
-operators(n; maxdegree=1) = operators(Float64, [-1..1, -1..1], n; maxdegree)
+operators(boundingbox, n) = operators(Float64, boundingbox, n)
+operators(n) = operators(Float64, [-1..1, -1..1], n)
 
 """
     x, y = variables()
