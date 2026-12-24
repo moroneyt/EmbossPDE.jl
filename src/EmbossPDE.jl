@@ -380,6 +380,37 @@ function subsy(val::Number, n, nodes; prefun, boundingbox)
     subsy(x->floatval, n, nodes; prefun, boundingbox)
 end
 
+"""
+    ∂x, ∂y, B, X, Y, Fx, Fy = operators(n; maxdegree=1)
+    ∂x, ∂y, B, X, Y, Fx, Fy = operators(boundingbox, n; maxdegree=1)
+    ∂x, ∂y, B, X, Y, Fx, Fy = operators(FloatType, boundingbox, n; maxdegree=1)
+
+The building blocks for writing down a PDE and its boundary conditions, using polynomials of degree `n`.
+Take as many as you need, e.g. `∂x, ∂y, B = operators(30)`.
+
+The bounding box is `[-1..1, -1..1]` by default, and the number type is `Float64`. The box must contain the domain, and should fit it tightly for the
+best accuracy.
+
+  * `∂x`, `∂y` are the derivatives. They're matrices, so use `∂x^2 + ∂y^2`, `∂x*∂y` and so on.
+  * `B(boundary)` restricts to a boundary: `B(bottom) => 0` fixes the value there, `B(bottom)*∂y => 0` the normal
+    derivative, and `B(bottom) + B(bottom)*∂y => 0` a combination.
+  * `X`, `Y` multiply by `x` and `y`.
+  * `Fx(f)`, `Fy(f)` multiply by the functions `f(x)` and `f(y)`.
+
+A boundary is `y => f(x)` or `x => f(y)`, where the right hand side is a number, a polynomial or a function. If it
+doesn't span the bounding box, give a range too:
+
+    x, y = variables()
+    bottom = y => -1
+    left   = x => (y-3)/4
+    arc    = y => x -> sqrt(1-x^2)
+    top    = y => 1, -1/2..1/2     # only for x between -1/2 and 1/2
+
+With `maxdegree=k`, `∂x` and `∂y` are instead tuples of the derivatives up to order `k`, so that `∂x[2]` is the
+second derivative.
+
+See also [`variables`](@ref), [`solve`](@ref).
+"""
 function operators(FloatType, boundingbox_, n; maxdegree::Integer=1)
     np = 2*n
     prenodes = [(2 * FloatType(k) - 1) * FloatType(π) / (2 * FloatType(np)) for k = np:-1:1]
@@ -418,6 +449,14 @@ end
 operators(boundingbox, n; maxdegree=1) = operators(Float64, boundingbox, n; maxdegree)
 operators(n; maxdegree=1) = operators(Float64, [-1..1, -1..1], n; maxdegree)
 
+"""
+    x, y = variables()
+
+The variables `x` and `y`, for writing down boundaries such as `y => (x+1)/2` and boundary values such as
+`B(bottom) => x^2`. They're polynomials, so for anything else use a function, e.g. `B(bottom) => x -> exp(x)`.
+
+See also [`operators`](@ref).
+"""
 variables() = Polynomials.variable.((:x₁, :x₂))
 
 # TODO: think more about how best to do this type promotion stuff
@@ -622,6 +661,43 @@ default_cutoff(FloatType) = eps(FloatType)^(3/4)
 # If the first argument is a tuple, unpack it first to find out if the problem is time-dependent
 solve(eqns::Tuple, more...; kwargs...) = solve(ungroup(eqns, more...)...; kwargs...)
 
+"""
+    u = solve(pde, bcs...; domain, method=:leastsquares, decomp=:qr, cutoff=nothing, show_info=true)
+
+Solve a linear PDE with boundary conditions, each written as `lhs => rhs`:
+
+    ∂x, ∂y, B = operators(30)
+    x, y = variables()
+    bottom, right, hypot = y => -1, x => 1, y => x
+
+    pde = ∂x^2 + ∂y^2 => 0
+    bcs = (B(bottom) => x^2, B(right) => -y, B(hypot)*(∂x-∂y) => 0)
+    u = solve(pde, bcs; domain=(≥(bottom), ≤(right), ≤(hypot)))
+
+The right hand side of the PDE can be a number or a function of `(x,y)`. For a boundary condition it can be a
+number, a polynomial, or a function of the variable along the boundary: `x` for `y => f(x)`, and `y` for `x => f(y)`.
+Boundary conditions can be separate arguments or collected in tuples, but not in vectors.
+
+`u(x,y)` evaluates the solution, giving `NaN` outside the domain, and `plot(u)` plots it if a Makie backend is loaded.
+
+Every part of the boundary needs a boundary condition, and boundary values must be continuous, including where
+boundaries meet. A missing boundary condition may go unnoticed.
+
+# Options
+
+  * `domain`: a tuple of conditions that hold inside the domain. Each is a boundary with `≤` or `≥`, or a function such
+    as `(x,y) -> x^2 + y^2 ≤ 1`.
+  * `method`: with `:leastsquares`, the PDE is enforced on the whole bounding box. With `:nullspace`, it's enforced only
+    inside the domain, using polynomials that satisfy the boundary conditions, which must have zero right hand sides. Use
+    `:nullspace` if the domain has a hole, or the right hand side is singular outside the domain. Otherwise
+    `:leastsquares` is faster and usually more accurate.
+  * `decomp`: the matrix decomposition, `:qr` or `:svd`. `:svd` is slower and rarely makes a difference.
+  * `cutoff`: singular values smaller than this, relative to the largest, are treated as zero. It rarely needs changing.
+  * `show_info`: whether to print information about the solve. This includes `maxresidual`, which measures how well the
+    equations are satisfied. It's a guide, not a bound on the error. It's also available as `u.cache.maxresidual`.
+
+For time-dependent problems, see [`∂t`](@ref). See also [`operators`](@ref), [`eigenmodes`](@ref).
+"""
 function solve(raweqns...; domain, method=:leastsquares, decomp=:qr, cutoff=nothing, show_info=true)
 
     if method ∉ (:leastsquares, :nullspace)
