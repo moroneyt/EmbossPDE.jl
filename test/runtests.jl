@@ -273,7 +273,6 @@ end
         @test_throws "zero on the right hand side" solve(L => 0, B(boundary[1]) => 1; domain, method=:nullspace)
         @test_throws "one PDE" solve(B(boundary[1]) => 0; domain, method=:nullspace)
         @test_throws "Invalid method" solve(L => 0, B(boundary[1]) => 0; domain, method=:lu)
-        @test_throws "use decomp=:svd" solve(L => 0, B(boundary[1]) => 0; domain, method=:svd)
         @test_throws "Invalid decomp" solve(L => 0, B(boundary[1]) => 0; domain, decomp=:lu)
     end
 

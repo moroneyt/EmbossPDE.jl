@@ -616,9 +616,7 @@ default_cutoff(FloatType) = eps(FloatType)^(3/4)
 
 function solve(raweqns...; domain, method=:leastsquares, decomp=:qr, cutoff=nothing, show_info=true)
 
-    if method ∈ (:qr, :svd)
-        error("Invalid method.  To choose the matrix decomposition, use decomp=:$method")
-    elseif method ∉ (:leastsquares, :nullspace)
+    if method ∉ (:leastsquares, :nullspace)
         error("Invalid method.  Must be :leastsquares or :nullspace")
     elseif decomp ∉ (:qr, :svd)
         error("Invalid decomp.  Must be :qr or :svd")

@@ -87,6 +87,7 @@ u = U * exp(0.05*H) * (U \ u₀)
 `n` is the polynomial degree, and increasing it is the main thing to try if you need more accuracy.
 
 * If the solution is smooth, expect close to machine precision.
+* Make the bounding box fit the domain tightly. `solve` enforces the PDE on the whole box, so empty space around the domain can cost a lot of accuracy.
 * Corners usually make the solution less smooth. The examples with corners typically have relative errors of `1e-4` to `1e-7`.
 * `maxresidual`, shown after each solve, measures how well the equations are satisfied. It's a guide, not a bound on the error.
 
@@ -94,8 +95,8 @@ u = U * exp(0.05*H) * (U \ u₀)
 
 * Boundary data must be continuous, including where boundaries meet.
 * Every part of the boundary needs a boundary condition. A missing one may go unnoticed, and the solution will be wrong.
-* `solve` enforces the PDE on the whole bounding box, so the right hand side must make sense there, and not just in the domain.
-* For domains with holes, use `solve(...; method=:nullspace)`, which needs zero boundary data. It's slower than the default `method=:leastsquares`, and less accurate for domains without holes. See `examples/Poisson/annulus.jl`.
+* `solve` enforces the PDE on the whole bounding box, so the right hand side must make sense there, and not just in the domain. If it's singular somewhere outside the domain, try `method=:nullspace`.
+* For domains with holes, use `solve(...; method=:nullspace)`, which enforces the PDE only inside the domain. It needs zero boundary data. It's slower than the default `method=:leastsquares`, and usually less accurate if there's no hole and the bounding box is tight. See `examples/Poisson/annulus.jl`.
 * Re-entrant corners, as in an L-shape, generally give poor accuracy.
 
 See the `examples` directory for more.
