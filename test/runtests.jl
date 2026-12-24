@@ -69,11 +69,11 @@ end
         # low enough degree that the products are still represented exactly
         c = [i+j ≤ 6 ? 1/(1+i+2j) : 0.0 for i=0:n for j=0:n if i+j ≤ n]
         for box in ([-1..1, -1..1], [0..2, -1..1], [-1..1, 0..2], [-1.0..2.5, -0.5..3.0])
-            _, _, B, X, Y, Fx, Fy = operators(box, n)
+            _, _, B, X, Y, F = operators(box, n)
             u(c) = EmbossPDE.reconstitute(c, B.boundingbox, (); cache=(;))
             (ax, bx), (ay, by) = EmbossPDE.endpoints.(B.boundingbox)
             points = [(ax + s*(bx-ax), ay + t*(by-ay)) for s in 0.1:0.2:0.9 for t in 0.1:0.2:0.9]
-            for (M, f) in ((X, (x,y) -> x), (Y, (x,y) -> y), (Fx(x -> x^2), (x,y) -> x^2), (Fy(y -> y^3 - y), (x,y) -> y^3 - y))
+            for (M, f) in ((X, (x,y) -> x), (Y, (x,y) -> y), (F((x,y) -> x^2), (x,y) -> x^2), (F((x,y) -> y^3 - y), (x,y) -> y^3 - y))
                 @test all(isapprox(u(M*c)(p...), f(p...)*u(c)(p...); atol=1e-11) for p in points)
             end
         end
@@ -108,6 +108,38 @@ end
         @test_throws "same polynomial degree and bounding box" u - manufactured(n=24)
         heat = solve(∂t - (∂x^2 + ∂y^2) => 0, bcs; domain, initial=g, show_info=false)
         @test agrees(∂x*heat(0.1), g)
+    end
+
+    @testset "Multiplying by functions" begin
+        ∂x, ∂y, B, X, Y, F = operators([0..2, -1..2], 14)
+        low = [i + j <= 8 for i = 0:14 for j = 0:14-i]  # columns whose products aren't cut off
+        @test F((x,y) -> 1) ≈ one(X)
+        @test F((x,y) -> x^2*y^3 - x*y)[:,low] ≈ (X^2*Y^3 - X*Y)[:,low]
+        @test eltype(F((x,y) -> im*x)) == ComplexF64
+        @test_throws "finite over the whole bounding box" F((x,y) -> x > 1 ? NaN : 1.0)
+
+        # A solution is used over the whole box, not just its domain
+        bot, top = y => x -> -sqrt(max(0, 1-x^2)), y => x -> sqrt(max(0, 1-x^2))
+        disc = (≥(bot), ≤(top))
+        ∂x, ∂y, B, X, Y, F = operators(20)
+        bcs = (B(bot), B(top)) .=> 0
+        quiet = (domain=disc, show_info=false)
+        u = solve(∂x^2 + ∂y^2 => -4, bcs; quiet...)  # 1 - x^2 - y^2
+        @test F(u) ≈ one(X) - F((x,y) -> x^2 + y^2) atol=1e-8
+        @test F(exp ∘ u) ≈ F((x,y) -> exp(1 - x^2 - y^2)) atol=1e-7
+        for rhs in (u, abs2 ∘ u)
+            v = solve(∂x^2 + ∂y^2 => rhs, bcs; quiet...)
+            w = solve(∂x^2 + ∂y^2 => (x,y) -> rhs(x, y; mask=false), bcs; quiet...)
+            @test v(0.3, 0.4) ≈ w(0.3, 0.4) && isfinite(v(0.3, 0.4))
+        end
+
+        # Newton's method for ∇²u + exp(u) = 0, which has an exact solution
+        b = 3 - 2sqrt(2)
+        u = solve(∂x^2 + ∂y^2 => -1, bcs; quiet...)
+        for _ = 1:4
+            u = solve(∂x^2 + ∂y^2 + F(exp ∘ u) => (u -> exp(u)*(u-1)) ∘ u, bcs; quiet...)
+        end
+        @test all(isapprox(u(r*cos(t), r*sin(t)), 2log((1+b)/(1+b*r^2)); atol=1e-10) for r in 0:0.3:0.9, t in 0:6)
     end
 
     @testset "Composing with solutions" begin

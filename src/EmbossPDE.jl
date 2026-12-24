@@ -138,19 +138,35 @@ function muly(FloatType, n)
     Y[idx, idx]
 end
 
-function mulfx(FloatType, f, n, nodes, boundingbox)
-    fX1d = fX1dmat(FloatType, f, n, nodes, first(boundingbox))
-    fX = kron(fX1d,LinearAlgebra.I(n+1))
-    idx = (i+j for i=0:n for j=0:n) .≤ n
-    fX[idx, idx]
+# Multiply by f(x,y). With x = cos(θ) and y = cos(φ), f = ∑ G[|p|,|q|] cos(pθ) cos(qφ) over all integers p, q,
+# and the products with Tᵢ(x) = cos(iθ) and Tⱼ(y) = cos(jφ) follow from cos(a)cos(b) = (cos(a+b) + cos(a-b))/2.
+function mulf(FloatType, f, n, boundingbox)
+    np = 4*n
+    θ = [(2 * FloatType(k) - 1) * FloatType(π) / (2 * FloatType(np)) for k = 1:np]
+    xs, ys = (((a, b) = endpoints(i); (a + b)/2 .+ (b - a)/2 .* cos.(θ)) for i in boundingbox)
+    f = unmasked(f)
+    values = [f(x, y) for x in xs, y in ys]
+    if !all(isfinite, values)
+        error("The function in F(f) must be finite over the whole bounding box, not just the domain.")
+    end
+    C = [cos(p*t) for p = 0:2*n, t in θ] / np
+    G = C * values * transpose(C)
+
+    degrees = [(i, j) for i = 0:n for j = 0:n-i]
+    M = Matrix{eltype(G)}(undef, length(degrees), length(degrees))
+    Threads.@threads for col in eachindex(degrees)
+        i, j = degrees[col]
+        for (row, (r, s)) in pairs(degrees)
+            m = G[abs(r-i)+1, abs(s-j)+1] + G[r+i+1, abs(s-j)+1] + G[abs(r-i)+1, s+j+1] + G[r+i+1, s+j+1]
+            M[row, col] = m / ((r == 0 ? 2 : 1) * (s == 0 ? 2 : 1))
+        end
+    end
+    M
 end
 
-function mulfy(FloatType, f, n, nodes, boundingbox)
-    fY1d = fX1dmat(FloatType, f, n, nodes, last(boundingbox))
-    fY = kron(LinearAlgebra.I(n+1),fY1d)
-    idx = (i+j for i=0:n for j=0:n) .≤ n
-    fY[idx, idx]
-end
+# The PDE is enforced over the whole bounding box, so a solution that appears in one is needed outside its domain too
+unmasked(f) = f
+unmasked(u::Union{PDESolution, ComposedFunction{<:Any,<:PDESolution}}) = (x, y) -> u(x, y; mask=false)
 
 function D1dmat(FloatType, n)
     D = zeros(FloatType, n+1,n+1)
@@ -173,17 +189,6 @@ function X1dmat(FloatType, n)
     X
 end
 
-function fX1dmat(FloatType, f, n, nodes, interval)
-    ax, bx = endpoints(interval)
-    x_from_minus_one_one = x -> ax - (1 + x)*(-bx/2 + ax/2)
-    x_to_minus_one_one = x -> (bx + ax - 2*x)/(-bx + ax)
-    T(n,x) = cos(n*acos(x))
-    W = reduce(hcat, T.(i,nodes) for i=0:n)
-    fX1d = W'*(W.*f.(x_from_minus_one_one.(nodes)))/n
-    fX1d[1,:] ./= 2
-    fX1d
-end
-
 function project(FloatType, f::Function, n, var, prefun, boundingbox)
     np = 2*n
     prenodes = [(2 * FloatType(k) - 1) * FloatType(π) / (2 * FloatType(np)) for k = np:-1:1]
@@ -194,6 +199,7 @@ end
 # f could be a function of x or y or x and y
 function project(f::Function, n::Integer, nodes, var, prefun, boundingbox)
     @debug "project(function)"
+    f = unmasked(f)
     T(n,x) = cos(n*acos(x))
     W = reduce(hcat, T.(i,nodes) for i=0:n)
     rows = 1 .+ [0;cumsum(n+1:-1:2)]
@@ -208,7 +214,8 @@ function project(f::Function, n::Integer, nodes, var, prefun, boundingbox)
 
     if var == :x₁₂ # f(x,y)
         F = [f(x_from_minus_one_one(xᵢ), y_from_minus_one_one(yⱼ)) for xᵢ in nodes, yⱼ in nodes]
-        c = [4*sum((W[:,i+1] * W[:,j+1]')/length(nodes)^2 .* F) for i=0:n for j=0:n if i+j ≤ n] # double integral over x,y
+        C = 4*(W' * F * W)/length(nodes)^2  # double integral over x,y, one variable at a time
+        c = [C[i+1,j+1] for i=0:n for j=0:n if i+j ≤ n]
         c[1:n+1] /= 2   # for y
         c[rows] /= 2    # for x
     elseif var == :x₁ # f(x), cheap way
@@ -411,9 +418,9 @@ function subsy(val::Number, n, nodes; prefun, boundingbox)
 end
 
 """
-    ∂x, ∂y, B, X, Y, Fx, Fy = operators(n; maxdegree=1)
-    ∂x, ∂y, B, X, Y, Fx, Fy = operators(boundingbox, n; maxdegree=1)
-    ∂x, ∂y, B, X, Y, Fx, Fy = operators(FloatType, boundingbox, n; maxdegree=1)
+    ∂x, ∂y, B, X, Y, F = operators(n; maxdegree=1)
+    ∂x, ∂y, B, X, Y, F = operators(boundingbox, n; maxdegree=1)
+    ∂x, ∂y, B, X, Y, F = operators(FloatType, boundingbox, n; maxdegree=1)
 
 The building blocks for writing down a PDE and its boundary conditions, using polynomials of degree `n`.
 Take as many as you need, e.g. `∂x, ∂y, B = operators(30)`.
@@ -425,7 +432,11 @@ best accuracy.
   * `B(boundary)` restricts to a boundary: `B(bottom) => 0` fixes the value there, `B(bottom)*∂y => 0` the normal
     derivative, and `B(bottom) + B(bottom)*∂y => 0` a combination.
   * `X`, `Y` multiply by `x` and `y`.
-  * `Fx(f)`, `Fy(f)` multiply by the functions `f(x)` and `f(y)`.
+  * `F(f)` multiplies by the function `f(x,y)`, e.g. `F((x,y) -> exp(x*y))`, which must be finite over the whole bounding
+    box. It can involve a solution, e.g. `F(u)*∂x` or `F(exp ∘ u)`, for solving nonlinear problems by iteration.
+
+Many functions can also be written directly in terms of `X` and `Y`, e.g. `sin(X)` or `inv(2I + X)`. Don't use dots:
+`sin.(X)` is something else, and gives the wrong answer.
 
 A boundary is `y => f(x)` or `x => f(y)`, where the right hand side is a number, a polynomial or a function. If it
 doesn't span the bounding box, give a range too:
@@ -470,10 +481,9 @@ function operators(FloatType, boundingbox_, n; maxdegree::Integer=1)
     X = mulx(FloatType, n) * scalex + LinearAlgebra.I * shiftx
     Y = muly(FloatType, n) * scaley + LinearAlgebra.I * shifty
 
-    Fx = f -> mulfx(FloatType, f, n, nodes, boundingbox)
-    Fy = f -> mulfy(FloatType, f, n, nodes, boundingbox)
+    F = f -> mulf(FloatType, f, n, boundingbox)
 
-    Dx, Dy, B, X, Y, Fx, Fy
+    Dx, Dy, B, X, Y, F
 end
 
 operators(boundingbox, n; maxdegree=1) = operators(Float64, boundingbox, n; maxdegree)
@@ -494,6 +504,7 @@ getrhstype(T, x::Number, var, prefun, boundingbox) = typeof(x)
 getrhstype(T, p::Polynomial, var, prefun, boundingbox) = T
 function getrhstype(T_, f::Function, var, prefun, boundingbox)
 T = real(T_)
+f = unmasked(f)
 
 ax, bx = endpoints(first(boundingbox))
 x_from_minus_one_one = x -> ax - (1 + x)*(-bx/2 + ax/2)

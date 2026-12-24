@@ -41,7 +41,7 @@ plot(u)
 
 ## Writing down a problem
 
-**Operators.** `operators(boundingbox, n)` returns `∂x, ∂y, B, X, Y, Fx, Fy`; take as many as you need. `X` and `Y` multiply by `x` and `y`, and `Fx(f)` and `Fy(f)` multiply by `f(x)` and `f(y)`. Combine them as matrices, e.g. `∂x^2 + ∂y^2 + 50^2*I` (with `using LinearAlgebra` for `I`).
+**Operators.** `operators(boundingbox, n)` returns `∂x, ∂y, B, X, Y, F`; take as many as you need. `X` and `Y` multiply by `x` and `y`, and `F(f)` multiplies by a function `f(x,y)`. Combine them as matrices, e.g. `∂x^2 + ∂y^2 + 50^2*I` (with `using LinearAlgebra` for `I`).
 
 **Boundaries** are of the form `y => f(x)` or `x => f(y)`, where the right hand side is a number, a polynomial like `(y-3)/4`, or a function like `x -> sqrt(1-x^2)`. Give a range if the boundary doesn't span the bounding box: `top = y => 1, -1..0`.
 
