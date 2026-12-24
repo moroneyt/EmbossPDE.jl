@@ -109,14 +109,14 @@ function muly(FloatType, n)
 end
 
 function mulfx(FloatType, f, n, nodes, boundingbox)
-    fX1d = fX1dmat(FloatType, f, n, nodes, boundingbox)
+    fX1d = fX1dmat(FloatType, f, n, nodes, first(boundingbox))
     fX = kron(fX1d,LinearAlgebra.I(n+1))
     idx = (i+j for i=0:n for j=0:n) .≤ n
     fX[idx, idx]
 end
 
 function mulfy(FloatType, f, n, nodes, boundingbox)
-    fY1d = fX1dmat(FloatType, f, n, nodes, boundingbox)
+    fY1d = fX1dmat(FloatType, f, n, nodes, last(boundingbox))
     fY = kron(LinearAlgebra.I(n+1),fY1d)
     idx = (i+j for i=0:n for j=0:n) .≤ n
     fY[idx, idx]
@@ -143,8 +143,8 @@ function X1dmat(FloatType, n)
     X
 end
 
-function fX1dmat(FloatType, f, n, nodes, boundingbox)
-    ax, bx = endpoints(first(boundingbox))
+function fX1dmat(FloatType, f, n, nodes, interval)
+    ax, bx = endpoints(interval)
     x_from_minus_one_one = x -> ax - (1 + x)*(-bx/2 + ax/2)
     x_to_minus_one_one = x -> (bx + ax - 2*x)/(-bx + ax)
     T(n,x) = cos(n*acos(x))

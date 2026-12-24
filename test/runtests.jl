@@ -64,6 +64,21 @@ end
         @test manufactured(Double64; n=8)(0.1, 0.2) isa Double64
     end
 
+    @testset "Multiplication operators" begin
+        n = 12
+        # low enough degree that the products are still represented exactly
+        c = [i+j ≤ 6 ? 1/(1+i+2j) : 0.0 for i=0:n for j=0:n if i+j ≤ n]
+        for box in ([-1..1, -1..1], [0..2, -1..1], [-1..1, 0..2], [-1.0..2.5, -0.5..3.0])
+            _, _, B, X, Y, Fx, Fy = operators(box, n)
+            u(c) = EmbossPDE.reconstitute(c, B.boundingbox, (); cache=(;))
+            (ax, bx), (ay, by) = EmbossPDE.endpoints.(B.boundingbox)
+            points = [(ax + s*(bx-ax), ay + t*(by-ay)) for s in 0.1:0.2:0.9 for t in 0.1:0.2:0.9]
+            for (M, f) in ((X, (x,y) -> x), (Y, (x,y) -> y), (Fx(x -> x^2), (x,y) -> x^2), (Fy(y -> y^3 - y), (x,y) -> y^3 - y))
+                @test all(isapprox(u(M*c)(p...), f(p...)*u(c)(p...); atol=1e-11) for p in points)
+            end
+        end
+    end
+
     @testset "Differentiating through solve" begin
         ∂x, ∂y, B = operators(16)
         # ∇²u + k*u = f, with u = g on the bottom and zero on the other sides
