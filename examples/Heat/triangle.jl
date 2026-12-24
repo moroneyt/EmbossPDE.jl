@@ -21,7 +21,7 @@ bcs = (B(bottom) => x^2, B(right) => -y, B(hypot)*(∂x-∂y) => 0)
 u₀(x,y) = 5*exp(-20*((x-0.4)^2 + (y+0.4)^2))
 
 # Solution
-u = solve(pde, bcs...; domain, initial=u₀)
+u = solve(pde, bcs; domain, initial=u₀)
 plot(u(0.05))
 
 # Several times at once

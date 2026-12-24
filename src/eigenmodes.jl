@@ -16,7 +16,7 @@ the domain is about 1. `mode.cache.maxresidual` measures how well it satisfies t
 """
 function eigenmodes(L, bcs...; domain, nev::Integer=10, show_info=true)
 
-    H, U, V = reduce_operator(L, bcs, domain)
+    H, U, V = reduce_operator(L, ungroup(bcs), domain)
     E = eigen(H)
     λ, y = real_modes(E.values, E.vectors, nev)
 

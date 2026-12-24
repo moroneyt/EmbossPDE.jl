@@ -17,6 +17,6 @@ pde = ∂x^2 + ∂y^2 => 1
 bcs = (B(bottom) => x, B(top)*(X*∂x+Y*∂y) => 0)
 
 ## Solution
-u = solve(pde, bcs...; domain)
+u = solve(pde, bcs; domain)
 @show u(0.25,0.25√3)  # compare with polar.jl
 plot(u)

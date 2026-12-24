@@ -148,8 +148,8 @@ end
 
         @test_throws "Not enough equations" trysolve(pde, bcs[1])
         @test_throws "can't be collected in a vector" trysolve([pde, bcs...]...)
-        @test_throws "separate arguments" trysolve([pde, bcs...])
-        @test_throws "separate arguments" trysolve(pde, bcs)
+        @test_throws "collected in a tuple" trysolve([pde, bcs...])
+        @test_throws "collected in a tuple" trysolve(pde, [bcs...])
         @test_throws "lhs => rhs" trysolve(pde, B(bottom))
         @test_throws "Must specify a PDE and boundary conditions" trysolve(pde)
     end
@@ -202,6 +202,29 @@ end
         end
         @test corners(1e-3) ≈ corners(1) rtol=1e-10
         @test corners(1e4) ≈ corners(1) rtol=1e-10
+    end
+
+    @testset "Equations collected in tuples" begin
+        ∂x, ∂y, B = operators(12)
+        L = ∂x^2 + ∂y^2
+        walls = (B(left) => 0, B(right) => 0)
+        lids = (B(bottom) => 0, B(top) => x -> 1-x^2)
+        zero_bcs = (B(bottom), B(top), B(left), B(right)) .=> 0
+        quiet = (; domain=square, show_info=false)
+        same(f, args...) = all(f(a...) == f(first(args)...) for a in args)
+
+        steady(eqns...) = solve(eqns...; quiet...)(0.1, 0.2)
+        @test same(steady, (L => 0, walls..., lids...), (L => 0, walls, lids), (L => 0, (walls, lids)), ((L => 0, walls...), lids...), ((L => 0, walls, lids),))
+        evolving(eqns...) = solve(eqns...; initial=0, quiet...)(0.1)(0.1, 0.2)
+        @test same(evolving, (∂t - L => 0, walls..., lids...), (∂t - L => 0, walls, lids), ((∂t - L => 0, walls, lids),))
+        nullspace(eqns...) = solve(eqns...; method=:nullspace, quiet...)(0.1, 0.2)
+        @test same(nullspace, (L => 1, zero_bcs...), (L => 1, zero_bcs))
+        lowest(L, bcs...) = first(first(eigenmodes(L, bcs...; quiet...)))
+        @test same(lowest, (L, zero_bcs...), (L, zero_bcs))
+        @test semidiscretise(L, zero_bcs; domain=square)[1] == semidiscretise(L, zero_bcs...; domain=square)[1]
+        # brackets around a single condition don't make a tuple
+        single = (B(bottom) => 0)
+        @test size(semidiscretise(L, single; domain=square)[1], 1) > 0
     end
 
     @testset "Residuals" begin
@@ -466,6 +489,7 @@ end
             zerobcs = (B(bottom), B(top), B(left), B(right)) .=> 0
             keywords = (; domain=square, initial=0, quiet...)
             @test_throws "first derivatives in time" ∂t^2
+            @test_throws "first derivatives in time" ∂t*∂t
             @test_throws "positive sign" L - ∂t
             @test_throws "no coefficient" 2*∂t
             @test_throws "can't involve ∂t" B(bottom)*∂t

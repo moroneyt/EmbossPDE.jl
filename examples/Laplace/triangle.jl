@@ -18,7 +18,7 @@ pde = ∂x^2 + ∂y^2 => 0
 bcs = (B(bottom) => x^2, B(right) => -y, B(hypot)*(∂x-∂y) => 0)
 
 # Solution
-u = solve(pde, bcs...; domain)
+u = solve(pde, bcs; domain)
 @show sample = u(0.5,-0.25) # arbitrary point
 benchmark = 0.14436602901  # see MATLAB code below
 @show abs(sample-benchmark) / abs(benchmark)

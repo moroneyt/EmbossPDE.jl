@@ -22,5 +22,5 @@ pde = ∂x^2 + ∂y^2 => 0
 bcs = (B(bottom) => x, B(right) => 1-y, B(hypot)*(Fx(f′)*∂x-∂y) => 0)
 
 # Solution
-u = solve(pde, bcs...; domain)
+u = solve(pde, bcs; domain)
 plot(u; divisions=512)

@@ -19,6 +19,6 @@ pde = R*∂r*(R*∂r) + ∂θ^2 => r^2
 bcs = (B(left)*∂r => 0, B(right)*∂r => 0, B(bottom) => r, B(top) => -r)
 
 # Solution
-u = solve(pde, bcs...; domain)
+u = solve(pde, bcs; domain)
 @show u(0.5,π/3)  # compare with semicircle.jl
 plot(u, aspect=2)

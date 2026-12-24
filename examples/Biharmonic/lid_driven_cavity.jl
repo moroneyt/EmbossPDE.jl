@@ -23,7 +23,7 @@ bcs1 = (B(bottom), B(top), B(left), B(right), B(curve)) .=> 0
 bcs2 = (B(bottom)*∂y => 0, B(top)*∂y => 1, B(left)*∂x => 0, B(right)*∂x => 0, B(curve)*((X+I)*∂x + (Y+I)*∂y) => 0)
 
 # Solution
-u = solve(pde, bcs1..., bcs2...; domain)
+u = solve(pde, bcs1, bcs2; domain)
 # velsq = u -> (x,y;kwargs...) -> norm(ForwardDiff.gradient(X->u(X...;kwargs...), [x,y]))^2
 
 exact = -0.0599323802

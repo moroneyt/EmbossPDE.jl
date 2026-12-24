@@ -13,13 +13,13 @@ or `B(left)*∂x => 0`, to a system of ordinary differential equations `y' = H*y
 
 For example, the solution of the heat equation at time `t` is
 
-    H, U = semidiscretise(∂x^2 + ∂y^2, bcs...; domain)
+    H, U = semidiscretise(∂x^2 + ∂y^2, bcs; domain)
     u = U * exp(t*H) * (U \\ u₀)
 
 A steady forcing term `f` gives `y' = H*y + U\\f`.
 """
 function semidiscretise(L, bcs...; domain)
-    H, U, _ = reduce_operator(L, bcs, domain)
+    H, U, _ = reduce_operator(L, ungroup(bcs), domain)
     H, U
 end
 
@@ -92,7 +92,7 @@ function check_boundary_conditions(bcs)
     isempty(bcs) && error("Must specify at least one boundary condition.")
     for bc in bcs
         if !(bc isa Pair && first(bc) isa MatrixAndFunction)
-            error("Each boundary condition must be of the form B(boundary) => 0, or another right hand side where allowed. To pass a tuple of them, use `...`.")
+            error("Each boundary condition must be of the form B(boundary) => 0, or another right hand side where allowed. To collect them, use a tuple.")
         end
     end
 end

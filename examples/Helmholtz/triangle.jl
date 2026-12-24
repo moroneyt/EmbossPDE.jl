@@ -19,5 +19,5 @@ pde = ∂x^2 + ∂y^2 + 50^2*I => 1
 bcs = (B(bottom), B(right), B(hypot)) .=> 0
 
 # Solution
-u = solve(pde, bcs...; domain)
+u = solve(pde, bcs; domain)
 plot(u; levels=0)

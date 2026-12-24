@@ -22,6 +22,6 @@ pde = ∂x^2 + ∂y^2 => 1
 bcs = (B(bottom) => 0, B(top) => 0, B(left) - B(right) => 0, B(left)*∂x - B(right)*∂x => 0)
 
 # Solution
-u = solve(pde, bcs...; domain)
+u = solve(pde, bcs; domain)
 plot(u, divisions=512)
 

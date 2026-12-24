@@ -454,18 +454,23 @@ stripeqns(mfp::Pair{MatrixAndFunction{M,F}, T}) where {M,F,T} = first(mfp).A => 
 # somehow we also need this next one too, in case the boundary conditions are passed by the user in a vector rather than a tuple
 stripeqns(mfp::Pair{MatrixAndFunction{M}, T}) where {M,T} = first(mfp).A => last(mfp), first(mfp).var, first(mfp).f, first(mfp).boundingbox
 
+# Equations can be collected in tuples, e.g. solve(pde, bcs; domain) with bcs = (bc1, bc2)
+ungroup(eqns...) = mapreduce(ungroup, (a,b) -> (a..., b...), eqns; init=())
+ungroup(eqn) = (eqn,)
+ungroup(eqns::Tuple) = ungroup(eqns...)
+
 # Catch equations that weren't passed in a form that stripeqns recognises
 function check_equations(raweqns)
     for eqn in raweqns
-        if eqn isa Union{Tuple, AbstractVector}
-            error("Equations must be passed as separate arguments. To pass a tuple of them, use `...`, e.g. solve(pde, bcs...; domain).")
+        if eqn isa AbstractVector
+            error("Equations must be collected in a tuple, not a vector, e.g. solve(pde, bcs; domain) with bcs = (bc1, bc2).")
         elseif !(eqn isa Pair)
             error("Each equation must be of the form lhs => rhs.")
         elseif first(eqn) isa Union{TimeDerivative, TimeOperator}
-            error("A time-dependent PDE must come first, and must involve derivatives in space, e.g. solve(∂t - (∂x^2 + ∂y^2) => 0, bcs...; domain, initial).")
+            error("A time-dependent PDE must come first, and must involve derivatives in space, e.g. solve(∂t - (∂x^2 + ∂y^2) => 0, bcs; domain, initial).")
         elseif first(eqn) isa MatrixAndFunction && isnothing(last(stripeqns(eqn)))
             # Collecting the PDE and boundary conditions in a vector converts them all to a common type
-            error("The PDE and boundary conditions can't be collected in a vector. Pass them as separate arguments, or use a tuple, e.g. solve(pde, bcs...; domain) with bcs = (bc1, bc2).")
+            error("The PDE and boundary conditions can't be collected in a vector. Use a tuple, e.g. solve(pde, bcs; domain) with bcs = (bc1, bc2).")
         end
     end
 end
@@ -614,6 +619,9 @@ end
 # rounding level, but low enough not to discard anything that a smooth solution needs.
 default_cutoff(FloatType) = eps(FloatType)^(3/4)
 
+# If the first argument is a tuple, unpack it first to find out if the problem is time-dependent
+solve(eqns::Tuple, more...; kwargs...) = solve(ungroup(eqns, more...)...; kwargs...)
+
 function solve(raweqns...; domain, method=:leastsquares, decomp=:qr, cutoff=nothing, show_info=true)
 
     if method ∉ (:leastsquares, :nullspace)
@@ -621,6 +629,8 @@ function solve(raweqns...; domain, method=:leastsquares, decomp=:qr, cutoff=noth
     elseif decomp ∉ (:qr, :svd)
         error("Invalid decomp.  Must be :qr or :svd")
     end
+
+    raweqns = ungroup(raweqns)
 
     if method == :nullspace  # for domains with holes
         return solve_nullspace(raweqns...; domain, decomp, cutoff, show_info)

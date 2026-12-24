@@ -51,7 +51,7 @@ B(bottom) => x^2                     # Dirichlet
 B(hypot)*(∂x-∂y) => 0                # Neumann
 2*B(right) + B(right)*∂x => 1        # Robin
 ```
-To collect them, use a tuple rather than a vector: `solve(pde, bcs...; domain)`.
+To collect them, use a tuple rather than a vector: `bcs = (bc1, bc2, bc3)`, then `solve(pde, bcs; domain)`.
 
 **Solutions** are functions: `u(0.5, -0.25)` evaluates one, giving `NaN` outside the domain. They can be plotted with any Makie backend, and differentiated with ForwardDiff.
 
@@ -71,14 +71,14 @@ The solution is computed with a matrix exponential, so there's no time step to c
 
 ```
 bcs = (B(bottom), B(right), B(hypot)) .=> 0
-λ, modes = eigenmodes(∂x^2 + ∂y^2, bcs...; domain)
+λ, modes = eigenmodes(∂x^2 + ∂y^2, bcs; domain)
 plot(modes[1])
 ```
 This finds `λ` and `u` such that `(∂x^2 + ∂y^2)*u = λ*u`, for the 10 eigenvalues closest to zero (change this with `nev`).
 
 For anything else, `semidiscretise` gives you the matrix `H` for the system `y' = H*y`, and a `U` that converts between functions and vectors:
 ```
-H, U = semidiscretise(∂x^2 + ∂y^2, bcs...; domain)
+H, U = semidiscretise(∂x^2 + ∂y^2, bcs; domain)
 u = U * exp(0.05*H) * (U \ u₀)
 ```
 

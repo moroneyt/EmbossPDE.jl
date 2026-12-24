@@ -20,5 +20,5 @@ pde = ∂x^2 + ∂y^2 => 1
 bcs = (B(bottom), B(top), B(left), B(right), B(edge)) .=> 0
 
 # Solution
-u = solve(pde, bcs...; domain)
+u = solve(pde, bcs; domain)
 plot(u)

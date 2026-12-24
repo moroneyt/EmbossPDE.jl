@@ -19,5 +19,5 @@ pde = ∂x^2 + ∂y^2 => 1
 bcs = (B(bottom), B(left), B(right)) .=> 0
 
 # Solution
-u = solve(pde, bcs...; domain)
+u = solve(pde, bcs; domain)
 plot(u)

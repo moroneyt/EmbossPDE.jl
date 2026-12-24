@@ -6,7 +6,7 @@ struct TimeDerivative end
 The time derivative, for writing time-dependent PDEs such as `∂t - (∂x^2 + ∂y^2) => 1`. Give `solve` such a
 PDE first, then its boundary conditions, and an initial condition:
 
-    u = solve(∂t - (∂x^2 + ∂y^2) => 1, bcs...; domain, initial=u₀)
+    u = solve(∂t - (∂x^2 + ∂y^2) => 1, bcs; domain, initial=u₀)
 
 Here `u₀` can be a function of `(x,y)`, a solution, a polynomial in `x` or `y`, or a number. The coefficients,
 right hand side and boundary conditions can't depend on time.
@@ -34,6 +34,7 @@ const SpaceOperator = Union{AbstractMatrix, LinearAlgebra.UniformScaling}
 (Base.:*)(::Union{Number, AbstractMatrix}, ::TimeDerivative) = error("Write the PDE so that ∂t has no coefficient.")
 (Base.:*)(::MatrixAndFunction, ::TimeDerivative) = error("Boundary conditions can't involve ∂t.")
 (Base.:^)(::TimeDerivative, ::Integer) = error("Only first derivatives in time are supported.")
+(Base.:*)(::TimeDerivative, ::TimeDerivative) = ∂t^2  # same error
 
 # The solution is steady + U*y(t), where y' = H*y + f
 struct TimeDependentSolution{FloatType, Basis, Steady}
@@ -50,6 +51,7 @@ function solve(pde::Pair{<:TimeOperator}, bcs...; domain, initial, show_info=tru
     if f isa Function && !applicable(f, 0.0, 0.0)
         error("The right hand side of the PDE must be a function of (x,y).")
     end
+    bcs = ungroup(bcs)
     check_boundary_conditions(bcs)
     if A isa LinearAlgebra.UniformScaling
         A = Matrix(A, size(first(first(bcs)).A)...)
