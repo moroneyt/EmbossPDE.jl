@@ -16,7 +16,7 @@ domain = (≥(bottom), ≤(top), ≥(left), ≤(right))
 
 # Equations
 pde = R*∂r*(R*∂r) + ∂θ^2 => r^2
-bcs = (B(left)*∂r => 0, B(right)*∂r => 0, B(bottom) => r, B(top) => -r)
+bcs = (B(left) => 0, B(right)*∂r => 0, B(bottom) => r->sinpi(r/2), B(top) => r->-sinpi(r/2))
 
 # Solution
 u = solve(pde, bcs; domain)

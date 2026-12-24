@@ -17,7 +17,7 @@ domain = (≥(bottom), ≤(right), ≤(hypot))
 pde = ∂t - (∂x^2 + ∂y^2) => 0
 bcs = (B(bottom) => x^2, B(right) => -y, B(hypot)*(∂x-∂y) => 0)
 
-# Initial condition
+# Initial condition: a hot spot. It doesn't match the boundary values, so the edges are suddenly heated at t = 0.
 u₀(x,y) = 5*exp(-20*((x-0.4)^2 + (y+0.4)^2))
 
 # Solution
