@@ -432,7 +432,6 @@ end
             @test_throws "must have zero on the right hand side" semidiscretise(L, B(bottom) => 1; domain=square)
             H, U = semidiscretise(L, B(bottom) => 0; domain=square)
             @test_throws "must be finite" U \ ((x,y) -> NaN)
-            @test_throws "Use real(y) or imag(y)" U * (im * ones(size(H,1)))
         end
     end
 
@@ -518,17 +517,103 @@ end
         end
     end
 
+    @testset "Complex problems" begin
+        ∂x, ∂y, B = operators(30)
+        L = ∂x^2 + ∂y^2
+        id = one(L)
+        quiet = (; show_info=false)
+        inside = [(a, b) for a in -0.6:0.3:0.6 for b in -0.6:0.3:0.6]
+        difference(u, v) = maximum(abs(u(p...) - v(p...)) for p in inside)
+        zerobcs = (B(bottom), B(top), B(left), B(right)) .=> 0
+        standing(x, y) = cospi(x/2)*cospi(y/2)
+        λ = -π^2/2
+
+        @testset "Steady" begin
+            k, p, q = 6, 0.6, 0.8
+            wave(x, y) = cis(k*(p*x + q*y))
+            values = (B(bottom) => x -> wave(x,-1), B(top) => x -> wave(x,1), B(left) => y -> wave(-1,y), B(right) => y -> wave(1,y))
+            absorbing = B(right)*∂x - im*k*B(right) => y -> im*k*(p-1)*wave(1,y)
+            for decomp in (:qr, :svd)
+                @test difference(solve(L + k^2*id => 0, values; domain=square, decomp, quiet...), wave) < 1e-10
+                @test difference(solve(L + k^2*id => 0, values[1:3], absorbing; domain=square, decomp, quiet...), wave) < 1e-10
+                @test difference(solve(L + (k^2+3im)*id => (x,y) -> 3im*wave(x,y), values; domain=square, decomp, quiet...), wave) < 1e-10
+            end
+            u = solve(L + k^2*id => 0, values; domain=square, quiet...)
+            @test real(u)(0.1, 0.2) ≈ real(wave(0.1, 0.2))
+            @test imag(u)(0.1, 0.2) ≈ imag(wave(0.1, 0.2))
+            @test abs(u)(0.1, 0.2) ≈ 1
+            @test isnan(u(2, 0))
+            u = solve(L + (3+2im)*id => (x,y) -> (3+2im+λ)*standing(x,y), zerobcs; domain=square, method=:nullspace, quiet...)
+            @test difference(u, standing) < 1e-10
+        end
+
+        @testset "Eigenmodes" begin
+            # v'' = -κ²v with v(-1) = 0 and v'(1) = i*v(1)
+            κ = 1.0 + 0.1im
+            for _ = 1:100
+                κ -= (κ*cos(2κ) - im*sin(2κ)) / (cos(2κ) - 2κ*sin(2κ) - 2im*cos(2κ))
+            end
+            values, modes = eigenmodes(L, zerobcs[1:3], B(right)*∂x - im*B(right) => 0; domain=square, nev=6, quiet...)
+            @test minimum(abs.(values .- (-κ^2 - (π/2)^2))) < 1e-8
+        end
+
+        @testset "Rotating flow on a disc" begin
+            # Real operators with complex eigenvalues
+            local ∂x, ∂y, B, X, Y = operators(20)
+            upper = y => x -> sqrt(max(0.0, 1-x^2))
+            lower = y => x -> -sqrt(max(0.0, 1-x^2))
+            rotating(nev) = eigenmodes(∂x^2 + ∂y^2 + 5*(X*∂y - Y*∂x), B(upper) => 0, B(lower) => 0; domain=(≥(lower), ≤(upper)), nev, quiet...)
+            values, modes = rotating(6)
+            j = [2.404825557695773, 3.831705970207512, 3.831705970207512, 5.135622301840683, 5.135622301840683, 5.520078110286311]
+            @test all(z -> minimum(abs.(values .- z)) < 1e-6, -j.^2 + 5im*[0, 1, -1, 2, -2, 0])
+            @test all(u -> u.cache.maxresidual < 1e-6, modes)
+            @test eltype(modes[1].c) == Float64 && eltype(modes[2].c) == ComplexF64
+            @test length(first(rotating(2))) == 3  # completes the pair
+            @test length(first(rotating(3))) == 3
+        end
+
+        @testset "Poorly resolved modes" begin
+            local ∂x, ∂y, B = operators(12)
+            triangle(nev) = eigenmodes(∂x^2 + ∂y^2, B(bottom) => 0, B(right) => 0, B(y => x) => 0; domain=(≥(bottom), ≤(right), ≤(y => x)), nev, quiet...)
+            @test_logs triangle(2)
+            values, modes = @test_logs (:warn, r"modes are poorly resolved") triangle(40)
+            @test length(values) in (40, 41)
+        end
+
+        @testset "Time-dependent" begin
+            evolve(pde, initial) = solve(pde, zerobcs; domain=square, initial, quiet...)
+            @test difference(evolve(∂t - L => 0, (x,y) -> im*standing(x,y))(0.1), (x,y) -> im*exp(0.1λ)*standing(x,y)) < 1e-10
+            u = evolve(∂t - (1+im)*L => 0, standing)
+            @test difference(u(0.1), (x,y) -> exp((1+im)*0.1λ)*standing(x,y)) < 1e-10
+            @test difference(u(0:0.1:0.2)[3], u(0.2)) < 1e-10
+            # Schrödinger's equation, which only works on rectangles
+            @test difference(evolve(∂t - im*L => 0, standing)(1), (x,y) -> exp(im*λ)*standing(x,y)) < 1e-9
+            tri = (≥(bottom), ≤(right), ≤(y => x))
+            tribcs = (B(bottom), B(right), B(y => x)) .=> 0
+            @test_throws "can't be solved reliably" solve(∂t - im*L => 0, tribcs; domain=tri, initial=0, quiet...)
+            # Genuine growth is fine
+            mode(x, y) = sin(π*(1-x))*sin(π*(y+1)/2) + sin(π*(1-x)/2)*sin(π*(y+1))
+            u = solve(∂t - L - 30id => 0, tribcs; domain=tri, initial=mode, quiet...)
+            growth = exp(0.2*(30 - 5*(π/2)^2))
+            @test growth > 30
+            @test all(isapprox(u(0.2)(p...), growth*mode(p...); atol=1e-5) for p in inside if p[2] < p[1])
+        end
+    end
+
     @testset "Plotting extension" begin
         u = manufactured(n=12)
         doubled(u) = (x, y; kwargs...) -> 2u(x, y; kwargs...)
         ∂x, ∂y, B = operators(12)
         H, U = semidiscretise(∂x^2 + ∂y^2, ((B(bottom), B(top), B(left), B(right)) .=> 0)...; domain=square)
         _, modes = eigenmodes(∂x^2 + ∂y^2, ((B(bottom), B(top), B(left), B(right)) .=> 0)...; domain=square, nev=1, show_info=false)
+        complex_u = solve(∂x^2 + ∂y^2 + im*one(∂x) => 1, (B(bottom), B(top), B(left), B(right)) .=> 0; domain=square, show_info=false)
+        @test_throws "The solution is complex" CairoMakie.plot(complex_u; divisions=32)
         evolving = solve(∂t - (∂x^2 + ∂y^2) => 0, B(bottom) => 0, B(top) => 1, B(left)*∂x => 0, B(right)*∂x => 0; domain=square, initial=0, show_info=false)
         for fig in (CairoMakie.plot(u; divisions=32),
                     CairoMakie.plot(U * (U \ 1); divisions=32),
                     CairoMakie.plot(modes[1]; divisions=32),
                     CairoMakie.plot(evolving(0.1); divisions=32),
+                    (CairoMakie.plot(f(complex_u); divisions=32) for f in (real, imag, abs))...,
                     CairoMakie.plot(u; divisions=32, diagnostics=false, draw_boundary=true),
                     CairoMakie.plot(doubled ∘ u; divisions=32, mask=false))
             @test fig isa CairoMakie.Figure

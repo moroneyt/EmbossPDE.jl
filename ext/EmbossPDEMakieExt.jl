@@ -10,11 +10,11 @@ using Polynomials: Polynomial
 hasdiagnostics(u::PDESolution) = hasproperty(u.cache, :svals)
 
 function Makie.plot(
-    composed_u::ComposedFunction{T,PDESolution{U,V,W}};
+    composed_u::ComposedFunction{T,<:PDESolution};
     divisions=256, levels=20, size=(1200, 600),
     aspect=width(first(boundingbox(composed_u.inner))) / width(last(boundingbox(composed_u.inner))),
     axis=(;), diagnostics=hasdiagnostics(composed_u.inner), mask=true,
-    draw_boundary=false) where {T,U,V,W}
+    draw_boundary=false) where T
 
     Makie.plot(composed_u.inner; divisions, levels, size, aspect, axis, diagnostics, mask, draw_boundary, op_ = composed_u.outer)
 end
@@ -25,6 +25,10 @@ function Makie.plot(
     axis=(;), diagnostics=hasdiagnostics(u), mask=true,
     draw_boundary=false, op_ = identity
 )
+    if op_ === identity && eltype(u.c) <: Complex
+        error("The solution is complex, so choose what to plot: plot(real(u)), plot(imag(u)) or plot(abs(u)).")
+    end
+
     if length(divisions) == 1
         # Choose number of divisions in x and y to match the aspect ratio,
         # bounded by the passed divisions value
@@ -37,7 +41,7 @@ function Makie.plot(
         gsx, gsy = divisions
     end
 
-    FloatType = eltype(u.c)
+    FloatType = real(eltype(u.c))
     bb = boundingbox(u)
     xgrid = range(first(bb).left, first(bb).right, length=gsx)
     ygrid = range(last(bb).left, last(bb).right, length=gsy)

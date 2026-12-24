@@ -6,7 +6,11 @@ boundary conditions such as `B(left) => 0` or `B(left)*∂x => 0`.
 
 Returns `(λ, modes)`, holding the `nev` eigenvalues of smallest magnitude and their modes. Each mode can
 be evaluated and plotted like the solution returned by `solve`, and is scaled so that its largest value in
-the domain is about 1. `mode.cache.maxresidual` measures how well it satisfies the equation in the domain.
+the domain is about 1. `mode.cache.maxresidual` measures how well it satisfies the equation in the domain, and
+there's a warning if any modes are poorly resolved.
+
+Eigenvalues and modes can be complex, even if `L` is real. To plot a complex mode use e.g. `plot(real(mode))`. If `L`
+and the boundary conditions are real then complex modes come in pairs, so one extra may be returned to complete a pair.
 
     ∂x, ∂y, B = operators(30)
     x, y = variables()
@@ -18,61 +22,58 @@ function eigenmodes(L, bcs...; domain, nev::Integer=10, show_info=true)
 
     H, U, V = reduce_operator(L, ungroup(bcs), domain)
     E = eigen(H)
-    λ, y = real_modes(E.values, E.vectors, nev)
+    λ, y = tidy_modes(E.values, E.vectors, nev, eltype(H) <: Real)
 
     λscale = length(E.values) > 1 ? partialsort(abs.(E.values), 2) : abs(E.values[1])  # as λ[1] may be zero
     modes = map(eachindex(λ)) do j
-        c = U.C * y[:, j]
+        c = U.C * y[j]
         c ./= argmax(abs, V*c)  # largest value becomes +1
         residual = V*(L*c) - λ[j]*(V*c)
         maxresidual = norm(residual) / (max(abs(λ[j]), λscale) * norm(V*c))
         reconstitute(c, U.boundingbox, domain; cache=(; eigenvalue=λ[j], maxresidual))
     end
 
+    poor = findall(u -> u.cache.maxresidual > 0.1, modes)
+    if !isempty(poor)
+        @warn "$(length(poor)) of the $(length(modes)) modes are poorly resolved, starting with mode $(first(poor)). They have maxresidual > 0.1, and may not be genuine. Increasing the polynomial degree may help, or ask for fewer modes with `nev`."
+    end
     if show_info
-        @info "" size(H) maxresidual=maximum(u -> u.cache.maxresidual, modes; init=zero(eltype(H)))
+        @info "" size(H) maxresidual=maximum(u -> u.cache.maxresidual, modes; init=zero(real(eltype(H))))
     end
     λ, modes
 end
 
-# TODO: support complex modes, e.g. for advection by a rotating flow. The eigenvalues are already computed
-# correctly, but real_modes stops at the first complex one. What's needed:
-#   * separate type parameters in PDESolution for the coefficients and the bounding box
-#   * let truly complex eigenpairs through real_modes unchanged (still tidying up repeated real ones)
-#   * real(u) and imag(u) returning real PDESolutions, for plotting; plot(u) could default to the real part
-# Unresolved high modes can also be complex. They would then be returned too, with a large maxresidual,
-# so the warning in real_modes would go.
-
-# The nev eigenvalues of smallest magnitude, and real eigenvectors for them. Rounding can split a repeated
+# The nev eigenvalues of smallest magnitude, and their eigenvectors, which are real where possible. Rounding can split a repeated
 # eigenvalue into a complex pair, or give nearly parallel vectors, so clusters are given orthonormal vectors.
-function real_modes(λ, y, nev)
+function tidy_modes(λ, y, nev, isreal)
     FloatType = real(eltype(λ))
     order = sortperm(λ, by=abs)
     nev = min(nev, length(λ))
     tol = eps(FloatType)^(3/8) * abs(λ[order[nev]])
 
-    values = FloatType[]
-    vectors = Vector{FloatType}[]
+    values = eltype(λ)[]
+    vectors = Vector[]
     first_idx = 1
-    while length(values) < nev && first_idx ≤ length(order)
+    while length(values) < min(nev+1, length(λ)) && first_idx ≤ length(order)
         last_idx = first_idx
         while last_idx < length(order) && abs(λ[order[last_idx+1]] - λ[order[last_idx]]) ≤ tol
             last_idx += 1
         end
         cluster = order[first_idx:last_idx]
-        if any(abs(imag(λ[i])) > tol for i in cluster)
-            @warn "Only $(length(values)) of the $nev modes requested are returned, because the next eigenvalue is complex: $(λ[cluster[1]]). If that's unexpected, increase the polynomial degree."
-            break
+        if isreal && all(abs(imag(λ[i])) ≤ tol for i in cluster)
+            # The real and imaginary parts together span the same space as the original vectors
+            Y = svd([real(y[:, cluster]) imag(y[:, cluster])]).U
+            append!(values, real(λ[cluster]))
+        else
+            Y = length(cluster) == 1 ? y[:, cluster] : svd(y[:, cluster]).U
+            append!(values, λ[cluster])
         end
-        # The real and imaginary parts together span the same space as the original vectors
-        parts = eltype(y) <: Real ? y[:, cluster] : [real(y[:, cluster]) imag(y[:, cluster])]
-        U = svd(parts).U
-        for (j,i) in enumerate(cluster)
-            push!(values, real(λ[i]))
-            push!(vectors, U[:, j])
-        end
+        append!(vectors, Y[:, j] for j in eachindex(cluster))
         first_idx = last_idx + 1
     end
-    nfound = min(nev, length(values))
-    values[1:nfound], reduce(hcat, vectors[1:nfound]; init=zeros(FloatType, size(y,1), 0))
+    if isreal && !iszero(imag(values[nev])) && conj(values[nev]) ∉ values[1:nev] && nev < length(values)
+        nev += 1  # complete the pair
+    end
+    values, vectors = values[1:nev], vectors[1:nev]
+    all(v -> eltype(v) <: Real, vectors) ? real(values) : values, vectors
 end

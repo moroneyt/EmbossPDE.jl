@@ -36,7 +36,6 @@ end
 
 (Base.:*)(U::FunctionBasis, M::AbstractMatrix) = FunctionBasis(U.C, U.Q, U.R*M, U.points, U.boundingbox, U.domain)
 (Base.:*)(U::FunctionBasis, y::AbstractVector) = reconstitute(U.C*(U.R*y), U.boundingbox, U.domain; cache=(;))
-(Base.:*)(::FunctionBasis, ::AbstractVector{<:Complex}) = error("Complex solutions aren't supported. Use real(y) or imag(y).")
 
 function (Base.:\)(U::FunctionBasis, f)
     values = [sample(f, x, y) for (x,y) in U.points]
@@ -58,7 +57,7 @@ function reduce_operator(L, bcs, domain)
 
     check_homogeneous_problem(L, bcs)
     boundingbox = first(first(bcs)).boundingbox
-    FloatType = eltype(L)
+    FloatType = real(eltype(L))
     FloatType <: Union{Float32, Float64} || error("Only Float32 and Float64 are supported here.")
     N = size(L, 1)
     n = round(Int, sqrt(1/4 + 2*N) - 3/2)

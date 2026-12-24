@@ -6,21 +6,25 @@ import LinearAlgebra
 import Polynomials
 
 using IntervalSets: endpoints, (..)
-using LinearAlgebra: svd, svd!, qr!, eigen, diag, norm
+using LinearAlgebra: svd, svd!, qr!, eigen, eigvals, diag, norm
 using Polynomials: Polynomial, ChebyshevT
 
 import Base: +, -, *, \
 
 export operators, variables, solve, eigenmodes, semidiscretise, ∂t, (..)
 
-struct PDESolution{FloatType, Iter, CacheNamedTuple} <: Function
+struct PDESolution{FloatType, Iter, CacheNamedTuple, Box} <: Function
     n::Int
     c::Vector{FloatType}
-    boundingbox::Tuple{IntervalSets.ClosedInterval{FloatType}, IntervalSets.ClosedInterval{FloatType}}
+    boundingbox::Box
     dom::Iter
     cache::CacheNamedTuple
 end
 coeffs(u::PDESolution) = u.c
+# The parts of a complex solution, e.g. for plot(real(u))
+Base.real(u::PDESolution) = PDESolution(u.n, real(u.c), u.boundingbox, u.dom, u.cache)
+Base.imag(u::PDESolution) = PDESolution(u.n, imag(u.c), u.boundingbox, u.dom, u.cache)
+Base.abs(u::PDESolution) = abs ∘ u
 domain(u::PDESolution) = domget.(u.dom)
 boundingbox(u::PDESolution) = u.boundingbox
 domget(d::Base.Fix2) = (d.f, d.x)   # convert ≤(blah) to (≤, blah)
@@ -49,13 +53,13 @@ function (B::SubstitutionOperator)(s::Tuple) # x => f(y), a..b  or  y => f(x), a
     subs(first(s), B.n, B.nodes; prefun, boundingbox=B.boundingbox)
 end
 
-struct MatrixAndFunction{FloatType, FunctionType}
+struct MatrixAndFunction{FloatType, FunctionType, Box}
     A::Matrix{FloatType}
     f::FunctionType
     var::Symbol  # the variable that f is a function of
-    boundingbox::Tuple{IntervalSets.ClosedInterval{FloatType}, IntervalSets.ClosedInterval{FloatType}}
+    boundingbox::Box
 end
-MatrixAndFunction(A, f, var, boundingbox) = MatrixAndFunction{eltype(A), typeof(f)}(A, f, var, boundingbox)
+MatrixAndFunction(A, f, var, boundingbox) = MatrixAndFunction{eltype(A), typeof(f), typeof(boundingbox)}(A, f, var, boundingbox)
 
 function (Base.:*)(mf::MatrixAndFunction, other::Union{Number, AbstractMatrix}) # e.g. B(blah)*∂x
     MatrixAndFunction(mf.A*other, mf.f, mf.var, mf.boundingbox)
@@ -462,7 +466,8 @@ variables() = Polynomials.variable.((:x₁, :x₂))
 # TODO: think more about how best to do this type promotion stuff
 getrhstype(T, x::Number, var, prefun, boundingbox) = typeof(x)
 getrhstype(T, p::Polynomial, var, prefun, boundingbox) = T
-function getrhstype(T, f::Function, var, prefun, boundingbox)
+function getrhstype(T_, f::Function, var, prefun, boundingbox)
+T = real(T_)
 
 ax, bx = endpoints(first(boundingbox))
 x_from_minus_one_one = x -> ax - (1 + x)*(-bx/2 + ax/2)
@@ -489,7 +494,7 @@ end
 
 # a bit hacky
 stripeqns(A) = A, :x₁₂, identity, nothing
-stripeqns(mfp::Pair{MatrixAndFunction{M,F}, T}) where {M,F,T} = first(mfp).A => last(mfp), first(mfp).var, first(mfp).f, first(mfp).boundingbox
+stripeqns(mfp::Pair{MatrixAndFunction{M,F,X}, T}) where {M,F,X,T} = first(mfp).A => last(mfp), first(mfp).var, first(mfp).f, first(mfp).boundingbox
 # somehow we also need this next one too, in case the boundary conditions are passed by the user in a vector rather than a tuple
 stripeqns(mfp::Pair{MatrixAndFunction{M}, T}) where {M,T} = first(mfp).A => last(mfp), first(mfp).var, first(mfp).f, first(mfp).boundingbox
 
@@ -519,7 +524,7 @@ end
 # so contributions from degree d are divided by 4^(d-1). Then u, and its derivatives, all have a size of about 1
 # (up to 3 for fourth derivatives) if the bounding box is [-1,1]×[-1,1].
 function operator_size(A)
-    T = eltype(A)
+    T = real(eltype(A))
     n = round(Int, sqrt(1/4 + 2*size(A,2)) - 3/2)
     degrees = (i+j for i=0:n for j=0:n-i)
     s = maximum(maximum(abs, col) * T(1/4)^max(d-1, 0) for (d, col) in zip(degrees, eachcol(A)))
@@ -578,8 +583,8 @@ function assemble(raweqns...)
         Aj = first(eqns[j])
         # Each equation is judged against its own scale, and its matrix and right hand side
         # separately, so that a large PDE operator or forcing term can't swamp genuine rows.
-        Acutoff = eps(MatrixFloatType) * maximum(abs, Aj)
-        bcutoff = eps(MatrixFloatType) * maximum(abs, @view B[:,j])
+        Acutoff = eps(real(MatrixFloatType)) * maximum(abs, Aj)
+        bcutoff = eps(real(MatrixFloatType)) * maximum(abs, @view B[:,j])
         Threads.@threads for i = 1:N
             @views if isemptyrow(Aj[i,:], B[i,j], Acutoff, bcutoff)
                 keeprow[i,j] = false
@@ -680,6 +685,9 @@ Boundary conditions can be separate arguments or collected in tuples, but not in
 
 `u(x,y)` evaluates the solution, giving `NaN` outside the domain, and `plot(u)` plots it if a Makie backend is loaded.
 
+The PDE and boundary conditions can be complex, e.g. `B(right)*∂x - im*k*B(right) => 0`. To plot a complex solution
+use `plot(real(u))`, `plot(imag(u))` or `plot(abs(u))`.
+
 Every part of the boundary needs a boundary condition, and boundary values must be continuous, including where
 boundaries meet. A missing boundary condition may go unnoticed.
 
@@ -723,7 +731,7 @@ function solve(raweqns...; domain, method=:leastsquares, decomp=:qr, cutoff=noth
     eqns = first.(stripeqns.(raweqns))
 
     FloatType = eltype(A)
-    rtol = isnothing(cutoff) ? default_cutoff(FloatType) : cutoff
+    rtol = isnothing(cutoff) ? default_cutoff(real(FloatType)) : cutoff
 
     # Scale the columns, so that the cutoff doesn't discard low degree polynomials. Their columns are small
     # because derivatives barely see them, but they matter the most.
@@ -757,7 +765,7 @@ function reconstitute(c, boundingbox_, domain; cache)
     n = round(Int, sqrt(1/4 + 2*N) - 3/2)
 
     # promote bounding box to FloatType
-    FloatType = eltype(c)
+    FloatType = real(eltype(c))
     boundingbox = Tuple(..(FloatType.(endpoints(i))...) for i in boundingbox_) # ugh
 
     PDESolution(n, c, boundingbox, domain, cache)

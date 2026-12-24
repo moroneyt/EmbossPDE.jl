@@ -14,6 +14,8 @@ right hand side and boundary conditions can't depend on time.
 `u(t)` is the solution at time `t ≥ 0`, which can be evaluated and plotted like any other. Each call computes
 a matrix exponential, so for many evaluations at the same time use `v = u(t)` and then `v(x,y)`.
 `u(0:0.01:1)` gives a vector of solutions, and needs only one or two matrix exponentials altogether.
+
+The problem needs some damping, such as diffusion. There's an error if the solution would be swamped by spurious growth.
 """
 const ∂t = TimeDerivative()
 
@@ -58,7 +60,8 @@ function solve(pde::Pair{<:TimeOperator}, bcs...; domain, initial, show_info=tru
     end
 
     # ∂u/∂t = -A*u + f
-    H, U = semidiscretise(-A, (first(bc) => 0 for bc in bcs)...; domain)
+    H, U, V = reduce_operator(-A, Tuple(first(bc) => 0 for bc in bcs), domain)
+    check_growth(H, U, V, -A)
 
     if all(iszerorhs, last.(bcs))
         # Subtracting the steady solution is more accurate if there's forcing, but it isn't always possible.
@@ -91,11 +94,32 @@ function solve(pde::Pair{<:TimeOperator}, bcs...; domain, initial, show_info=tru
     if show_info
         # How closely the initial condition can be represented. Large if it violates the boundary conditions.
         values = [sample(u₀, x, y) for (x,y) in U.points]
-        initial_misfit = norm(U.Q*y₀ - values) / max(norm(values), eps(eltype(H)))
+        initial_misfit = norm(U.Q*y₀ - values) / max(norm(values), eps(real(eltype(H))))
         steady_maxresidual = isnothing(steady) ? nothing : steady.cache.maxresidual
         @info "" size(H) initial_misfit steady_maxresidual
     end
-    TimeDependentSolution(H, U, convert(Vector{eltype(H)}, forcing), convert(Vector{eltype(H)}, y₀), steady)
+    T = promote_type(eltype(H), eltype(forcing), eltype(y₀))
+    TimeDependentSolution(T.(H), U, T.(forcing), T.(y₀), steady)
+end
+
+# Modes that are too fine to be resolved can have eigenvalues with the wrong real part. That's harmless if they decay,
+# but if not they can swamp the solution. They're unphysical if they grow faster than every resolved mode.
+function check_growth(H, U, V, L)
+    λ = eigvals(H)
+    slowest = length(λ) > 1 ? partialsort(abs.(λ), 2) : abs(λ[1])  # as one may be zero
+    maximum(real, λ) > slowest/100 || return
+
+    E = eigen(H)
+    resolved = map(eachindex(E.values)) do j
+        c = U.C * E.vectors[:, j]
+        norm(V*(L*c) - E.values[j]*(V*c)) < 0.1 * max(abs(E.values[j]), slowest) * norm(V*c)
+    end
+    growth(which) = maximum(real, E.values[which]; init=zero(real(eltype(H))))
+    if growth(.!resolved) > growth(resolved) + slowest/100
+        error("This problem can't be solved reliably, because modes too fine to be resolved would grow without bound. ",
+            "This happens for problems with little or no damping, such as Schrödinger's equation, unless the domain is a rectangle. ",
+            "Otherwise, increasing the polynomial degree may help.")
+    end
 end
 
 iszerorhs(rhs) = rhs isa Union{Number, Polynomial} && iszero(rhs)
@@ -119,7 +143,7 @@ end
 function propagator(u::TimeDependentSolution{FloatType}, t) where FloatType
     t ≥ 0 || error("The time must not be negative.")
     k = length(u.y₀)
-    exp(FloatType(t) * [u.H u.f; zeros(FloatType, 1, k+1)])
+    exp(real(FloatType)(t) * [u.H u.f; zeros(FloatType, 1, k+1)])
 end
 
 function solution_at(u::TimeDependentSolution, t, y)

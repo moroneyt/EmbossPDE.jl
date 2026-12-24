@@ -51,6 +51,8 @@ B(bottom) => x^2                     # Dirichlet
 B(hypot)*(∂x-∂y) => 0                # Neumann
 2*B(right) + B(right)*∂x => 1        # Robin
 ```
+They can also be complex, such as an absorbing boundary `B(right)*∂x - im*k*B(right) => 0`, and so can the PDE. Plot a complex solution with `plot(real(u))`, `plot(imag(u))` or `plot(abs(u))`.
+
 To collect them, use a tuple rather than a vector: `bcs = (bc1, bc2, bc3)`, then `solve(pde, bcs; domain)`.
 
 **Solutions** are functions: `u(0.5, -0.25)` evaluates one, giving `NaN` outside the domain. They can be plotted with any Makie backend, and differentiated with ForwardDiff.
@@ -97,6 +99,7 @@ u = U * exp(0.05*H) * (U \ u₀)
 * Every part of the boundary needs a boundary condition. A missing one may go unnoticed, and the solution will be wrong.
 * `solve` enforces the PDE on the whole bounding box, so the right hand side must make sense there, and not just in the domain. If it's singular somewhere outside the domain, try `method=:nullspace`.
 * For domains with holes, use `solve(...; method=:nullspace)`, which enforces the PDE only inside the domain. It needs zero boundary data. It's slower than the default `method=:leastsquares`, and usually less accurate if there's no hole and the bounding box is tight. See `examples/Poisson/annulus.jl`.
+* Time-dependent problems need some damping, such as diffusion. Without it, as in the Schrödinger equation, you'll get an error unless the domain is a rectangle.
 * Re-entrant corners, as in an L-shape, generally give poor accuracy.
 
 See the `examples` directory for more.

@@ -13,7 +13,7 @@ function solve_nullspace(raweqns...; domain, decomp=:qr, cutoff=nothing, show_in
     c = U.C * y
 
     values = [sample(f, x, y) for (x,y) in U.points]
-    maxresidual = norm(V*(L*c) - values) / max(norm(values), eps(eltype(H)))
+    maxresidual = norm(V*(L*c) - values) / max(norm(values), eps(real(eltype(H))))
     if show_info
         @info "" size(H) maxresidual
     end
@@ -23,7 +23,7 @@ end
 # Solve H*y = f, and also return the numerical rank of H. It's singular if the solution is only determined up
 # to a constant, as when all the boundaries are insulated. H \ f could then have an arbitrarily large constant.
 function solve_reduced(H, f; decomp=:qr, cutoff=nothing)
-    rtol = isnothing(cutoff) ? eps(eltype(H))^(2/3) : cutoff
+    rtol = isnothing(cutoff) ? eps(real(eltype(H)))^(2/3) : cutoff
     F, svals = factorise!(copy(H); decomp)
     linsolve(F, f; decomp, rtol), count(≥(svals[1]*rtol), svals)
 end
