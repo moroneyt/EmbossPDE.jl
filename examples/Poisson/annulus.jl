@@ -20,6 +20,7 @@ bcs = (B(outertop), B(outerbottom), B(innertop), B(innerbottom)) .=> 0
 
 # Solution (the default, method=:leastsquares, can't deal with the hole)
 u = solve(pde, bcs; domain, method=:nullspace)
-exact(r) = (1-r^2)/4 + 0.75/4/log(2)*log(r)
-@show abs(u(0.6,0.4) - exact(hypot(0.6,0.4))) / exact(hypot(0.6,0.4))
+r = sqrt(0.6^2 + 0.4^2)
+benchmark = (1-r^2)/4 + 0.75/4/log(2)*log(r)
+@show abs(u(0.6,0.4) - benchmark) / abs(benchmark)
 plot(u)

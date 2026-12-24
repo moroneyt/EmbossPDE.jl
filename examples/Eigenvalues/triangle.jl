@@ -19,6 +19,6 @@ bcs = (B(bottom), B(right), B(hypot)) .=> 0
 
 # Solution
 λ, modes = eigenmodes(∂x^2 + ∂y^2, bcs; domain)
-exact = -(π/2)^2 * [5, 10, 13, 17, 20, 25, 26, 29, 34, 37]
-@show maximum(abs.(λ - exact) ./ abs.(exact))
+benchmark = -(π/2)^2 * [5, 10, 13, 17, 20, 25, 26, 29, 34, 37]
+@show maximum(abs.(λ - benchmark) ./ abs.(benchmark))
 plot(modes[1])

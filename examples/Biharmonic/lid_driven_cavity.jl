@@ -26,8 +26,8 @@ bcs2 = (B(bottom)*∂y => 0, B(top)*∂y => 1, B(left)*∂x => 0, B(right)*∂x 
 u = solve(pde, bcs1, bcs2; domain)
 # velsq = u -> (x,y;kwargs...) -> norm(ForwardDiff.gradient(X->u(X...;kwargs...), [x,y]))^2
 
-exact = -0.0599323802
-@show abs(u(0,0) - exact) / abs(exact)
+benchmark = -0.0599323802
+@show abs(u(0,0) - benchmark) / abs(benchmark)
 
 plot(u)
 # plot(u; operator=velsq, levels=0)
